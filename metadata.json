@@ -1,0 +1,6 @@
+{
+  "name": "Don Phut ER Dashboard — ร.พ.ดอนพุด",
+  "description": "ระบบบริหารจัดการห้องฉุกเฉิน โรงพยาบาลดอนพุด ติดตามสถานะผู้ป่วยอัตโนมัติแบบเรียลไทม์ วิเคราะห์ตัวชี้วัด 16 หมวด ภาพจำลองรายนาที และรายงานประชุม PDF",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

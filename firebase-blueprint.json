@@ -1,0 +1,280 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Hospital staff or administrator profile with role-based access control.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "staff", "viewer"]
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "AdminRegistry": {
+      "title": "AdminRegistry",
+      "description": "Trusted registry document IDs for ER administrators.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "ErTargetConfig": {
+      "title": "ErTargetConfig",
+      "description": "Customizable MOPH ER KPI target thresholds for Don Phut Hospital.",
+      "type": "object",
+      "properties": {
+        "hospitalId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 40
+        },
+        "hospitalName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "triage1MaxWaitMin": { "type": "number" },
+        "triage2MaxWaitMin": { "type": "number" },
+        "triage3MaxWaitMin": { "type": "number" },
+        "triage4MaxWaitMin": { "type": "number" },
+        "triage5MaxWaitMin": { "type": "number" },
+        "losOver4hMaxPct": { "type": "number" },
+        "losOver6hMaxPct": { "type": "number" },
+        "underTriageMaxPct": { "type": "number" },
+        "overTriageMaxPct": { "type": "number" },
+        "revisit48hMaxPct": { "type": "number" },
+        "revisit72hMaxPct": { "type": "number" },
+        "erBedCapacity": { "type": "number" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hospitalId",
+        "hospitalName",
+        "triage1MaxWaitMin",
+        "triage2MaxWaitMin",
+        "triage3MaxWaitMin",
+        "triage4MaxWaitMin",
+        "triage5MaxWaitMin",
+        "losOver4hMaxPct",
+        "losOver6hMaxPct",
+        "underTriageMaxPct",
+        "overTriageMaxPct",
+        "revisit48hMaxPct",
+        "revisit72hMaxPct",
+        "erBedCapacity",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "ErActivePatient": {
+      "title": "ErActivePatient",
+      "description": "De-identified live ER patient queue entry for automatic status and timer monitoring.",
+      "type": "object",
+      "properties": {
+        "hospitalId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 40
+        },
+        "queueCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "maskedLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "age": { "type": "number" },
+        "sex": {
+          "type": "string",
+          "enum": ["ชาย", "หญิง"]
+        },
+        "triageLevel": { "type": "number" },
+        "zone": {
+          "type": "string",
+          "enum": ["Triage", "Resuscitation", "Acute Care", "Observation", "Fast Track", "Waiting"]
+        },
+        "bedLabel": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "clinic": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "chiefComplaint": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "stage": {
+          "type": "string",
+          "enum": ["รอคัดกรอง", "รอพบแพทย์", "กำลังตรวจรักษา", "รอผลแล็บ/เอกซเรย์", "รอรับไว้/ส่งต่อ", "จำหน่ายแล้ว"]
+        },
+        "arrivalIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "doctorSeenIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "source": {
+          "type": "string",
+          "enum": ["seed", "csv", "hosxp"]
+        },
+        "isArchived": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hospitalId",
+        "queueCode",
+        "maskedLabel",
+        "age",
+        "sex",
+        "triageLevel",
+        "zone",
+        "bedLabel",
+        "clinic",
+        "chiefComplaint",
+        "stage",
+        "arrivalIso",
+        "source",
+        "isArchived",
+        "updatedAt"
+      ]
+    },
+    "ErImportedVisitBatch": {
+      "title": "ErImportedVisitBatch",
+      "description": "CSV or HOSxP imported monthly ER visit dataset metadata and compact summary.",
+      "type": "object",
+      "properties": {
+        "hospitalId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 40
+        },
+        "monthKey": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "source": {
+          "type": "string",
+          "enum": ["csv", "hosxp"]
+        },
+        "totalVisits": { "type": "number" },
+        "summaryJson": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "importedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hospitalId", "monthKey", "source", "totalVisits", "summaryJson", "importedBy", "updatedAt"]
+    },
+    "ErDutyRoster": {
+      "title": "ErDutyRoster",
+      "description": "Monthly ER doctor and nurse duty roster schedule for Don Phut Hospital.",
+      "type": "object",
+      "properties": {
+        "hospitalId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 40
+        },
+        "monthKey": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "scheduleJson": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hospitalId", "monthKey", "scheduleJson", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated staff profiles with isolated PII and role permissions."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRegistry" },
+      "description": "Trusted admin UID registry."
+    },
+    "/er_targets/{hospitalId}": {
+      "schema": { "$ref": "#/entities/ErTargetConfig" },
+      "description": "Hospital ER KPI target thresholds."
+    },
+    "/er_active_patients/{patientId}": {
+      "schema": { "$ref": "#/entities/ErActivePatient" },
+      "description": "Live de-identified ER queue records for real-time tracking."
+    },
+    "/er_imported_batches/{batchId}": {
+      "schema": { "$ref": "#/entities/ErImportedVisitBatch" },
+      "description": "Imported CSV and HOSxP monthly ER summary batches."
+    },
+    "/er_rosters/{rosterId}": {
+      "schema": { "$ref": "#/entities/ErDutyRoster" },
+      "description": "Monthly ER doctor and nurse duty rosters."
+    }
+  }
+}

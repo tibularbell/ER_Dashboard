@@ -1,0 +1,280 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && request.auth.token.email == 'tibularbell@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        isBootstrapAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isStaff() {
+      return isVerified() && (
+        isAdmin() ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'staff']
+        )
+      );
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'department', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'department', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.role in ['admin', 'staff', 'viewer']
+        && data.department is string && data.department.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRegistry(data, userId) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'grantedBy', 'createdAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidErTarget(data) {
+      return data.keys().hasAll([
+          'hospitalId', 'hospitalName', 'triage1MaxWaitMin', 'triage2MaxWaitMin',
+          'triage3MaxWaitMin', 'triage4MaxWaitMin', 'triage5MaxWaitMin',
+          'losOver4hMaxPct', 'losOver6hMaxPct', 'underTriageMaxPct', 'overTriageMaxPct',
+          'revisit48hMaxPct', 'revisit72hMaxPct', 'erBedCapacity', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'hospitalId', 'hospitalName', 'triage1MaxWaitMin', 'triage2MaxWaitMin',
+          'triage3MaxWaitMin', 'triage4MaxWaitMin', 'triage5MaxWaitMin',
+          'losOver4hMaxPct', 'losOver6hMaxPct', 'underTriageMaxPct', 'overTriageMaxPct',
+          'revisit48hMaxPct', 'revisit72hMaxPct', 'erBedCapacity', 'updatedBy', 'updatedAt'
+        ])
+        && data.hospitalId is string && data.hospitalId == 'donphut'
+        && data.hospitalName is string && data.hospitalName.size() >= 2 && data.hospitalName.size() <= 120
+        && data.triage1MaxWaitMin is number && data.triage1MaxWaitMin >= 0 && data.triage1MaxWaitMin <= 60
+        && data.triage2MaxWaitMin is number && data.triage2MaxWaitMin >= 1 && data.triage2MaxWaitMin <= 120
+        && data.triage3MaxWaitMin is number && data.triage3MaxWaitMin >= 1 && data.triage3MaxWaitMin <= 240
+        && data.triage4MaxWaitMin is number && data.triage4MaxWaitMin >= 1 && data.triage4MaxWaitMin <= 360
+        && data.triage5MaxWaitMin is number && data.triage5MaxWaitMin >= 1 && data.triage5MaxWaitMin <= 480
+        && data.losOver4hMaxPct is number && data.losOver4hMaxPct >= 0 && data.losOver4hMaxPct <= 100
+        && data.losOver6hMaxPct is number && data.losOver6hMaxPct >= 0 && data.losOver6hMaxPct <= 100
+        && data.underTriageMaxPct is number && data.underTriageMaxPct >= 0 && data.underTriageMaxPct <= 100
+        && data.overTriageMaxPct is number && data.overTriageMaxPct >= 0 && data.overTriageMaxPct <= 100
+        && data.revisit48hMaxPct is number && data.revisit48hMaxPct >= 0 && data.revisit48hMaxPct <= 100
+        && data.revisit72hMaxPct is number && data.revisit72hMaxPct >= 0 && data.revisit72hMaxPct <= 100
+        && data.erBedCapacity is number && data.erBedCapacity >= 1 && data.erBedCapacity <= 200
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivePatient(data) {
+      return data.keys().hasAll([
+          'hospitalId', 'queueCode', 'maskedLabel', 'age', 'sex', 'triageLevel',
+          'zone', 'bedLabel', 'clinic', 'chiefComplaint', 'stage',
+          'arrivalIso', 'doctorSeenIso', 'source', 'isArchived', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'hospitalId', 'queueCode', 'maskedLabel', 'age', 'sex', 'triageLevel',
+          'zone', 'bedLabel', 'clinic', 'chiefComplaint', 'stage',
+          'arrivalIso', 'doctorSeenIso', 'source', 'isArchived', 'updatedAt'
+        ])
+        && data.hospitalId is string && data.hospitalId == 'donphut'
+        && data.queueCode is string && data.queueCode.size() >= 2 && data.queueCode.size() <= 32 && isValidId(data.queueCode)
+        && data.maskedLabel is string && data.maskedLabel.size() >= 1 && data.maskedLabel.size() <= 48
+        && data.age is number && data.age >= 0 && data.age <= 120
+        && data.sex in ['ชาย', 'หญิง']
+        && data.triageLevel is int && data.triageLevel >= 1 && data.triageLevel <= 5
+        && data.zone in ['Triage', 'Resuscitation', 'Acute Care', 'Observation', 'Fast Track', 'Waiting']
+        && data.bedLabel is string && data.bedLabel.size() >= 1 && data.bedLabel.size() <= 24
+        && data.clinic is string && data.clinic.size() >= 1 && data.clinic.size() <= 48
+        && data.chiefComplaint is string && data.chiefComplaint.size() >= 1 && data.chiefComplaint.size() <= 120
+        && data.stage in ['รอคัดกรอง', 'รอพบแพทย์', 'กำลังตรวจรักษา', 'รอผลแล็บ/เอกซเรย์', 'รอรับไว้/ส่งต่อ', 'จำหน่ายแล้ว']
+        && data.arrivalIso is string && data.arrivalIso.size() >= 10 && data.arrivalIso.size() <= 40
+        && data.doctorSeenIso is string && data.doctorSeenIso.size() <= 40
+        && data.source in ['seed', 'csv', 'hosxp']
+        && data.isArchived is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidImportedBatch(data) {
+      return data.keys().hasAll(['hospitalId', 'monthKey', 'source', 'totalVisits', 'summaryJson', 'importedBy', 'updatedAt'])
+        && data.keys().hasOnly(['hospitalId', 'monthKey', 'source', 'totalVisits', 'summaryJson', 'importedBy', 'updatedAt'])
+        && data.hospitalId is string && data.hospitalId == 'donphut'
+        && data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$')
+        && data.source in ['csv', 'hosxp']
+        && data.totalVisits is int && data.totalVisits >= 0 && data.totalVisits <= 100000
+        && data.summaryJson is string && data.summaryJson.size() >= 2 && data.summaryJson.size() <= 120000
+        && data.importedBy is string && data.importedBy.size() >= 1 && data.importedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDutyRoster(data) {
+      return data.keys().hasAll(['hospitalId', 'monthKey', 'scheduleJson', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['hospitalId', 'monthKey', 'scheduleJson', 'updatedBy', 'updatedAt'])
+        && data.hospitalId is string && data.hospitalId == 'donphut'
+        && data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$')
+        && data.scheduleJson is string && data.scheduleJson.size() >= 2 && data.scheduleJson.size() <= 120000
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().role == 'viewer' ||
+          (incoming().role == 'admin' && isBootstrapAdmin())
+        );
+      allow update: if isValidId(userId)
+        && isVerified()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'department', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isAdmin()
+        && isValidAdminRegistry(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /er_targets/{hospitalId} {
+      allow get: if isValidId(hospitalId) && hospitalId == 'donphut';
+      allow list: if false;
+      allow create: if isValidId(hospitalId)
+        && hospitalId == 'donphut'
+        && isAdmin()
+        && isValidErTarget(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(hospitalId)
+        && hospitalId == 'donphut'
+        && isAdmin()
+        && isValidErTarget(incoming())
+        && incoming().hospitalId == existing().hospitalId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'hospitalName', 'triage1MaxWaitMin', 'triage2MaxWaitMin',
+          'triage3MaxWaitMin', 'triage4MaxWaitMin', 'triage5MaxWaitMin',
+          'losOver4hMaxPct', 'losOver6hMaxPct', 'underTriageMaxPct', 'overTriageMaxPct',
+          'revisit48hMaxPct', 'revisit72hMaxPct', 'erBedCapacity', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /er_active_patients/{patientId} {
+      allow get: if isValidId(patientId) && resource.data.hospitalId == 'donphut';
+      allow list: if resource.data.hospitalId == 'donphut' && resource.data.isArchived == false;
+      allow create: if isValidId(patientId)
+        && isStaff()
+        && isValidActivePatient(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(patientId)
+        && isStaff()
+        && isValidActivePatient(incoming())
+        && incoming().hospitalId == existing().hospitalId
+        && incoming().queueCode == existing().queueCode
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'triageLevel', 'zone', 'bedLabel', 'stage', 'doctorSeenIso', 'isArchived', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(patientId) && isAdmin();
+    }
+
+    match /er_imported_batches/{batchId} {
+      allow get: if isValidId(batchId) && resource.data.hospitalId == 'donphut';
+      allow list: if resource.data.hospitalId == 'donphut';
+      allow create: if isValidId(batchId)
+        && isStaff()
+        && isValidImportedBatch(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(batchId)
+        && isStaff()
+        && isValidImportedBatch(incoming())
+        && incoming().hospitalId == existing().hospitalId
+        && incoming().monthKey == existing().monthKey
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'source', 'totalVisits', 'summaryJson', 'importedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(batchId) && isAdmin();
+    }
+
+    match /er_rosters/{rosterId} {
+      allow get: if isValidId(rosterId) && resource.data.hospitalId == 'donphut';
+      allow list: if resource.data.hospitalId == 'donphut';
+      allow create: if isValidId(rosterId)
+        && isStaff()
+        && isValidDutyRoster(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(rosterId)
+        && isStaff()
+        && isValidDutyRoster(incoming())
+        && incoming().hospitalId == existing().hospitalId
+        && incoming().monthKey == existing().monthKey
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'scheduleJson', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(rosterId) && isAdmin();
+    }
+  }
+}
