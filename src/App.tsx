@@ -1693,7 +1693,10 @@ export default function App() {
                 title="วิเคราะห์อุบัติเหตุจราจร ยานพาหนะ และหมวกกันน็อก (Trauma & Road Accident Analytics)"
                 subtitle={`${currentSummary.thaiMonthShort}${selectedDay ? ` · วันที่ ${selectedDay}` : ''} · อุบัติเหตุจราจร ${currentSummary.traumaAnalytics.totalTrafficCases.toLocaleString()} ราย (${currentSummary.traumaAnalytics.pctOfAllVisits}% ของผู้ป่วย ER)`}
               >
-                <SectionTraumaRoadAccident summary={currentSummary} />
+                <SectionTraumaRoadAccident
+                  summary={currentSummary}
+                  dayFilter={selectedDay}
+                />
               </SectionCard>
 
               {/* Row 5: Sec 12 Heatmap */}

@@ -9,6 +9,7 @@ import {
   TriageLevel,
 } from '../types/er';
 import { ActivePatientAlertEvaluation } from './erAnalytics';
+import { HELMET_TARGET_PCT } from './traumaAnalytics';
 
 function escapeCsvCell(value: string | number): string {
   const s = String(value ?? '');
@@ -140,6 +141,164 @@ export function exportMonthlyReportCsv(
   ];
 
   downloadCsvFile(`donphut-er-report-${summary.monthKey}${dayFilter ? `-d${dayFilter}` : ''}.csv`, headers, rows);
+}
+
+export function exportTraumaRoadAccidentCsv(
+  summary: MonthlySummaryMetrics,
+  dayFilter?: number | null,
+) {
+  const data = summary.traumaAnalytics;
+  const periodLabel = dayFilter
+    ? `วันที่ ${dayFilter} ${summary.thaiMonthLabel}`
+    : summary.thaiMonthLabel;
+
+  const severityRatio =
+    data.helmetWornSeverePct > 0
+      ? (data.noHelmetSeverePct / data.helmetWornSeverePct).toFixed(1)
+      : null;
+
+  const headers = [
+    'หมวดรายงาน',
+    'หัวข้อ/รายการ',
+    'จำนวน (ราย)',
+    'สัดส่วน (%)',
+    'T1–T2 / วิกฤต (ราย)',
+    'บาดเจ็บศีรษะ / ไม่สวมหมวก (ราย)',
+    'ส่งต่อ / แอลกอฮอล์ (ราย)',
+    'หมายเหตุ',
+  ];
+
+  const rows: (string | number)[][] = [
+    [
+      'ภาพรวมอุบัติเหตุจราจร',
+      `ช่วงเวลา: ${periodLabel}`,
+      data.totalTrafficCases,
+      data.pctOfAllVisits,
+      data.triage12Count,
+      data.headInjuryCount,
+      data.referCount,
+      `สัดส่วนจากผู้ป่วย ER ทั้งหมด ${summary.totalVisits.toLocaleString()} ราย · สถานะความปลอดภัย: ${data.safetyStatus}`,
+    ],
+    [
+      'ภาพรวมอุบัติเหตุจราจร',
+      'อุบัติเหตุรถจักรยานยนต์ (จยย.)',
+      data.motorcycleCases,
+      data.motorcyclePct,
+      '',
+      '',
+      '',
+      'คิดเป็นร้อยละของเคสอุบัติเหตุจราจรทั้งหมด',
+    ],
+    [
+      'ภาพรวมอุบัติเหตุจราจร',
+      'เคสที่เกี่ยวข้องกับแอลกอฮอล์',
+      data.alcoholSuspectedCount,
+      data.alcoholPct,
+      '',
+      '',
+      data.alcoholSuspectedCount,
+      `ชั่วโมงพีคสูงสุด: ${data.peakHourLabel} (${data.peakHourCount} ราย)`,
+    ],
+    [
+      'ผลลัพธ์การรักษา',
+      'รับไว้รักษา (Admit) / ส่งต่อ (Refer) / เสียชีวิต',
+      data.admitCount,
+      '',
+      data.deathCount,
+      '',
+      data.referCount,
+      `Admit ${data.admitCount} ราย · Refer ${data.referCount} ราย · เสียชีวิตที่ ER ${data.deathCount} ราย`,
+    ],
+    [
+      'สถิติหมวกกันน็อก (จยย.)',
+      'สวมหมวกกันน็อก',
+      data.helmetWornCount,
+      data.helmetKnownTotal > 0 ? data.helmetCompliancePct : 0,
+      data.helmetWornSevereCount,
+      '',
+      '',
+      `เป้าหมาย สสจ. >= ${HELMET_TARGET_PCT}% (อัตราวิกฤต/ศีรษะในกลุ่มสวม ${data.helmetWornSeverePct}%)`,
+    ],
+    [
+      'สถิติหมวกกันน็อก (จยย.)',
+      'ไม่สวมหมวกกันน็อก',
+      data.noHelmetCount,
+      data.helmetKnownTotal > 0
+        ? Number((100 - data.helmetCompliancePct).toFixed(1))
+        : 0,
+      data.noHelmetSevereCount,
+      data.noHelmetCount,
+      '',
+      `อัตราวิกฤต/ศีรษะในกลุ่มไม่สวม ${data.noHelmetSeverePct}%${
+        severityRatio ? ` (สูงกว่ากลุ่มสวม ${severityRatio} เท่า)` : ''
+      }`,
+    ],
+    [
+      'สถิติหมวกกันน็อก (จยย.)',
+      'ไม่ระบุสถานะหมวกกันน็อก',
+      data.helmetUnknownCount,
+      data.motorcycleCases > 0
+        ? Number(((data.helmetUnknownCount / data.motorcycleCases) * 100).toFixed(1))
+        : 0,
+      '',
+      '',
+      '',
+      `ทราบสถานะชัดเจนรวม ${data.helmetKnownTotal} จาก ${data.motorcycleCases} ราย`,
+    ],
+    ...data.vehicleBreakdown.map((v) => [
+      'แยกตามประเภทยานพาหนะ',
+      v.vehicleType,
+      v.count,
+      v.pct,
+      v.triage12Count,
+      v.headInjuryCount,
+      v.referCount,
+      `คอลัมน์วิกฤต=T1-T2 · บาดเจ็บศีรษะ=${v.headInjuryCount} · ส่งต่อ=${v.referCount}`,
+    ]),
+    ...data.timeBandBreakdown.map((band) => [
+      'แยกตามช่วงเวลาเสี่ยง',
+      `${band.label} (${band.timeRange})`,
+      band.count,
+      band.pct,
+      '',
+      band.noHelmetCount,
+      band.alcoholCount,
+      `ไม่สวมหมวก ${band.noHelmetPct}% · แอลกอฮอล์ ${band.alcoholPct}%`,
+    ]),
+    ...data.ageGroupBreakdown.map((ag) => [
+      'แยกตามกลุ่มอายุ',
+      ag.ageGroup,
+      ag.count,
+      ag.pct,
+      '',
+      '',
+      '',
+      `ผู้บาดเจ็บรถ จยย. ${ag.motorcycleCount} ราย`,
+    ]),
+    ...data.hourlyCounts.map((count, hour) => {
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const pct =
+        data.totalTrafficCases > 0
+          ? Number(((count / data.totalTrafficCases) * 100).toFixed(1))
+          : 0;
+      return [
+        'ความถี่รายชั่วโมง (24 ชม.)',
+        `${pad(hour)}:00–${pad((hour + 1) % 24)}:00`,
+        count,
+        pct,
+        '',
+        '',
+        '',
+        hour === data.peakHour ? 'ชั่วโมงสูงสุด (Peak Hour)' : '',
+      ];
+    }),
+  ];
+
+  downloadCsvFile(
+    `donphut-trauma-road-safety-${summary.monthKey}${dayFilter ? `-d${dayFilter}` : ''}.csv`,
+    headers,
+    rows,
+  );
 }
 
 export function exportActiveQueueCsv(items: ActivePatientAlertEvaluation[]) {

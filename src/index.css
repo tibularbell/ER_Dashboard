@@ -85,6 +85,14 @@
     display: block !important;
   }
 
+  body.printing-handover #root {
+    display: none !important;
+  }
+
+  body.printing-handover .handover-print-only {
+    display: block !important;
+  }
+
   .t1-row-flash-light,
   .t1-row-flash-dark,
   .t1-badge-pulse-urgent,

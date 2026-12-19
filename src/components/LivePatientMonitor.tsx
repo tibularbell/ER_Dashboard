@@ -1300,6 +1300,8 @@ export function LivePatientMonitor({
           notes={handoverNotes}
           canAcknowledge={canAcknowledgeHandover}
           canDelete={canDeleteHandover}
+          hospitalName={targets.hospitalName}
+          currentShiftDoctor={currentShiftDoctor}
           onOpenAddModal={(queueCode = '') => {
             setHandoverPatientCode(queueCode);
             setHandoverModalOpen(true);

@@ -1,14 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Bike,
+  Check,
   CheckCircle2,
   Clock,
+  Download,
   ShieldAlert,
   ShieldCheck,
   Wine,
 } from 'lucide-react';
 import { MonthlySummaryMetrics, TrafficVehicleType } from '../types/er';
+import { exportTraumaRoadAccidentCsv } from '../utils/csvHelper';
 import {
   HELMET_TARGET_PCT,
   TRAFFIC_VEHICLE_ORDER,
@@ -16,6 +19,7 @@ import {
 
 interface TraumaRoadAnalyticsProps {
   summary: MonthlySummaryMetrics;
+  dayFilter?: number | null;
 }
 
 function getVehicleMeta(type: TrafficVehicleType) {
@@ -29,9 +33,24 @@ function getVehicleMeta(type: TrafficVehicleType) {
   );
 }
 
-export function SectionTraumaRoadAccident({ summary }: TraumaRoadAnalyticsProps) {
+export function SectionTraumaRoadAccident({
+  summary,
+  dayFilter = null,
+}: TraumaRoadAnalyticsProps) {
   const [activeTab, setActiveTab] = useState<'vehicle_helmet' | 'time_age'>('vehicle_helmet');
   const [hoveredVehicle, setHoveredVehicle] = useState<TrafficVehicleType | null>(null);
+  const [exported, setExported] = useState(false);
+
+  useEffect(() => {
+    if (!exported) return;
+    const t = setTimeout(() => setExported(false), 2400);
+    return () => clearTimeout(t);
+  }, [exported]);
+
+  const handleExportCsv = () => {
+    exportTraumaRoadAccidentCsv(summary, dayFilter);
+    setExported(true);
+  };
 
   const data = summary.traumaAnalytics;
 
@@ -207,21 +226,45 @@ export function SectionTraumaRoadAccident({ summary }: TraumaRoadAnalyticsProps)
           </button>
         </div>
 
-        <div
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap ${
-            data.safetyStatus === 'อยู่ในเกณฑ์ดี'
-              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-              : data.safetyStatus === 'เฝ้าระวังปานกลาง'
-                ? 'bg-amber-50 text-amber-900 border-amber-300'
-                : 'bg-red-50 text-red-800 border-red-200'
-          }`}
-        >
-          {data.safetyStatus === 'อยู่ในเกณฑ์ดี' ? (
-            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-          ) : (
-            <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-          )}
-          <span>สถานะความปลอดภัย: {data.safetyStatus}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap ${
+              data.safetyStatus === 'อยู่ในเกณฑ์ดี'
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : data.safetyStatus === 'เฝ้าระวังปานกลาง'
+                  ? 'bg-amber-50 text-amber-900 border-amber-300'
+                  : 'bg-red-50 text-red-800 border-red-200'
+            }`}
+          >
+            {data.safetyStatus === 'อยู่ในเกณฑ์ดี' ? (
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>สถานะความปลอดภัย: {data.safetyStatus}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className={`no-print min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              exported
+                ? 'bg-emerald-700 border-emerald-700 text-white'
+                : 'bg-white border-slate-300 text-[#0F294A] hover:bg-slate-50'
+            }`}
+          >
+            {exported ? (
+              <>
+                <Check className="w-3.5 h-3.5 shrink-0" />
+                <span>ดาวน์โหลด CSV แล้ว</span>
+              </>
+            ) : (
+              <>
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>ส่งออก CSV อุบัติเหตุ &amp; หมวกกันน็อก</span>
+              </>
+            )}
+          </button>
         </div>
       </div>
 
