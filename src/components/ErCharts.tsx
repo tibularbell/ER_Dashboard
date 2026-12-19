@@ -1,15 +1,26 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  CalendarClock,
   CheckCircle2,
 } from 'lucide-react';
 import {
+  DailyDutyRoster,
   ErTargetConfig,
+  ErVisitRecord,
   InsuranceRightType,
   MonthlySummaryMetrics,
+  ReferDestinationHospital,
+  ShiftKey,
   TriageLevel,
 } from '../types/er';
+import {
+  computeIndividualNurseWorkload,
+  computeNurseShiftWorkload,
+} from '../utils/nurseWorkload';
+import { ShiftWorkloadComparison } from './ShiftWorkloadComparison';
+import { TriageBadge } from './TriageBadge';
 
 interface SectionCardProps {
   id: string;
@@ -271,29 +282,32 @@ export function Section4TriageBreakdown({
   summary: MonthlySummaryMetrics;
 }) {
   const levels: { level: TriageLevel; label: string; color: string }[] = [
-    { level: 1, label: 'Level 1 (Resuscitation · แดง)', color: 'bg-red-600' },
-    { level: 2, label: 'Level 2 (Emergency · ส้ม)', color: 'bg-orange-500' },
-    { level: 3, label: 'Level 3 (Urgency · เหลือง)', color: 'bg-amber-400' },
-    { level: 4, label: 'Level 4 (Semi-urgency · เขียว)', color: 'bg-emerald-600' },
-    { level: 5, label: 'Level 5 (Non-urgency · ขาว)', color: 'bg-slate-400' },
+    { level: 1, label: 'Resuscitation (แดง)', color: 'bg-[#B91C1C]' },
+    { level: 2, label: 'Emergency (ส้ม)', color: 'bg-[#F97316]' },
+    { level: 3, label: 'Urgency (เหลือง)', color: 'bg-[#FDE047] border border-yellow-600/60' },
+    { level: 4, label: 'Semi-urgency (เขียว)', color: 'bg-[#15803D]' },
+    { level: 5, label: 'Non-urgency (น้ำเงิน)', color: 'bg-[#1D4ED8]' },
   ];
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3">
       {levels.map((item) => {
         const count = summary.triageCounts[item.level];
         const pct = summary.totalVisits
           ? Number(((count / summary.totalVisits) * 100).toFixed(1))
           : 0;
         return (
-          <div key={item.level} className="space-y-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-slate-700">{item.label}</span>
-              <span className="font-mono-tabular text-slate-900 font-semibold">
+          <div key={item.level} className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-2 min-w-0 font-medium text-slate-800">
+                <TriageBadge level={item.level} variant="compact" />
+                <span className="truncate">{item.label}</span>
+              </span>
+              <span className="font-mono-tabular text-slate-900 font-semibold whitespace-nowrap shrink-0">
                 {count.toLocaleString()} ราย ({pct}%)
               </span>
             </div>
-            <div className="h-2.5 w-full bg-slate-100 rounded-full overflow-hidden">
+            <div className="h-3 sm:h-2.5 w-full bg-slate-100 rounded-full overflow-hidden">
               <div
                 style={{ width: `${Math.max(pct, count > 0 ? 2 : 0)}%` }}
                 className={`h-full rounded-full ${item.color}`}
@@ -354,8 +368,10 @@ export function Section5DoctorWait({
 
 export function Section6Dispositions({
   summary,
+  onJumpRefer,
 }: {
   summary: MonthlySummaryMetrics;
+  onJumpRefer?: () => void;
 }) {
   const entries = Object.entries(summary.dispositions);
   return (
@@ -366,11 +382,32 @@ export function Section6Dispositions({
           : 0;
         const isDeath = label.includes('เสียชีวิต');
         const isAma = label.includes('หนีกลับ');
+        const isRefer = label.includes('ส่งต่อ');
+
+        if (isRefer && onJumpRefer) {
+          return (
+            <button
+              key={label}
+              type="button"
+              onClick={onJumpRefer}
+              title="ดูแผนภูมิวงกลมโรงพยาบาลปลายทางที่ส่งต่อ (Refer Out)"
+              className="w-full flex items-center justify-between gap-2 text-xs py-1 px-1.5 -mx-1.5 rounded border-b border-slate-100 last:border-b-0 hover:bg-blue-50/70 transition-colors cursor-pointer text-left"
+            >
+              <span className="text-blue-700 font-semibold underline decoration-blue-300 underline-offset-2">
+                {label}
+              </span>
+              <span className="font-mono-tabular font-semibold text-blue-800 whitespace-nowrap">
+                {count.toLocaleString()} ({pct}%)
+              </span>
+            </button>
+          );
+        }
+
         return (
           <div key={label} className="flex items-center justify-between gap-3 text-xs py-1 border-b border-slate-100 last:border-b-0">
             <span className="text-slate-700 font-medium">{label}</span>
             <span
-              className={`font-mono-tabular font-semibold ${
+              className={`font-mono-tabular font-semibold whitespace-nowrap ${
                 isDeath || isAma ? 'text-red-700' : 'text-slate-900'
               }`}
             >
@@ -1073,4 +1110,977 @@ export function SectionInsuranceRights({
     </div>
   );
 }
+
+const REFER_HOSPITAL_COLORS: Record<
+  ReferDestinationHospital,
+  { hex: string; swatchClass: string }
+> = {
+  'รพ.สระบุรี': { hex: '#0F294A', swatchClass: 'bg-[#0F294A]' },
+  'รพ.พระพุทธบาท': { hex: '#2563EB', swatchClass: 'bg-blue-600' },
+  'รพ.พระนารายณ์มหาราช': { hex: '#0D9488', swatchClass: 'bg-teal-600' },
+  'รพ.พระนครศรีอยุธยา': { hex: '#D97706', swatchClass: 'bg-amber-600' },
+  'รพ.ม.ธรรมศาสตร์/ศูนย์เฉพาะทาง': { hex: '#B91C1C', swatchClass: 'bg-red-700' },
+  'รพ.เอกชน / ขอกลับภูมิลำเนา': { hex: '#64748B', swatchClass: 'bg-slate-500' },
+};
+
+function describePieSlicePath(
+  cx: number,
+  cy: number,
+  r: number,
+  startAngleRad: number,
+  endAngleRad: number,
+): string {
+  const x1 = cx + r * Math.cos(startAngleRad);
+  const y1 = cy + r * Math.sin(startAngleRad);
+  const x2 = cx + r * Math.cos(endAngleRad);
+  const y2 = cy + r * Math.sin(endAngleRad);
+  const largeArcFlag = endAngleRad - startAngleRad > Math.PI ? 1 : 0;
+  return `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${largeArcFlag} 1 ${x2} ${y2} Z`;
+}
+
+export function SectionReferDestinations({
+  summary,
+}: {
+  summary: MonthlySummaryMetrics;
+}) {
+  const [chartType, setChartType] = useState<'pie' | 'donut'>('pie');
+  const [hoveredHospital, setHoveredHospital] =
+    useState<ReferDestinationHospital | null>(null);
+
+  const items = summary.referDestinations;
+  const totalRefer = summary.totalReferOutCount;
+
+  if (totalRefer === 0 || items.length === 0) {
+    return (
+      <div className="py-8 text-center text-xs text-slate-500">
+        ไม่มีรายการส่งต่อผู้ป่วย (Refer Out) ในช่วงเวลาที่เลือก
+      </div>
+    );
+  }
+
+  const totalT12 = items.reduce((sum, item) => sum + item.triage12Count, 0);
+  const t12Pct = Number(((totalT12 / totalRefer) * 100).toFixed(1));
+  const topHospital = items[0];
+  const focusedItem = hoveredHospital
+    ? items.find((i) => i.name === hoveredHospital) ?? null
+    : null;
+
+  const cx = 110;
+  const cy = 110;
+  const outerR = 88;
+  const donutR = 66;
+  const donutCircumference = 2 * Math.PI * donutR;
+
+  let currentAngle = -Math.PI / 2;
+  let cumulativeFraction = 0;
+
+  const slices = items.map((item) => {
+    const fraction = item.count / totalRefer;
+    const startAngle = currentAngle;
+    const endAngle = currentAngle + fraction * Math.PI * 2;
+    const midAngle = (startAngle + endAngle) / 2;
+    currentAngle = endAngle;
+
+    const strokeDasharray = `${fraction * donutCircumference} ${donutCircumference}`;
+    const strokeDashoffset = -cumulativeFraction * donutCircumference;
+    cumulativeFraction += fraction;
+
+    const labelR = outerR * 0.62;
+    const labelX = cx + labelR * Math.cos(midAngle);
+    const labelY = cy + labelR * Math.sin(midAngle);
+
+    const pathD =
+      fraction >= 0.9999
+        ? `M ${cx} ${cy - outerR} A ${outerR} ${outerR} 0 1 1 ${cx - 0.01} ${cy - outerR} Z`
+        : describePieSlicePath(cx, cy, outerR, startAngle, endAngle);
+
+    return {
+      item,
+      fraction,
+      pathD,
+      midAngle,
+      labelX,
+      labelY,
+      strokeDasharray,
+      strokeDashoffset,
+      color: REFER_HOSPITAL_COLORS[item.name] ?? { hex: '#64748B', swatchClass: 'bg-slate-500' },
+    };
+  });
+
+  return (
+    <div className="space-y-4">
+      {/* Top Toolbar & Summary Strip */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
+          <button
+            type="button"
+            onClick={() => setChartType('pie')}
+            className={`min-h-[36px] px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              chartType === 'pie'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            แผนภูมิวงกลม (Pie)
+          </button>
+          <button
+            type="button"
+            onClick={() => setChartType('donut')}
+            className={`min-h-[36px] px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              chartType === 'donut'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            แผนภูมิโดนัท (Donut)
+          </button>
+        </div>
+
+        <div className="grid grid-cols-3 gap-3 text-xs">
+          <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80">
+            <div className="text-[11px] text-slate-500">ส่งต่อรวม (Refer Out)</div>
+            <div className="font-bold font-mono-tabular text-slate-900 text-sm">
+              {totalRefer.toLocaleString()} ราย
+            </div>
+          </div>
+          <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80">
+            <div className="text-[11px] text-slate-500">ปลายทางหลักอันดับ 1</div>
+            <div className="font-bold text-[#0F294A] truncate text-sm">
+              {topHospital.shortLabel} ({topHospital.pct}%)
+            </div>
+          </div>
+          <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80">
+            <div className="text-[11px] text-slate-500">เคสวิกฤต T1–T2</div>
+            <div className="font-bold font-mono-tabular text-red-700 text-sm">
+              {totalT12.toLocaleString()} ราย ({t12Pct}%)
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Split: SVG Pie / Donut Chart + Destination Ranking Table */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+        <div className="lg:col-span-4 flex flex-col items-center justify-center">
+          <div className="relative w-56 h-56">
+            {chartType === 'pie' ? (
+              <svg viewBox="0 0 220 220" className="w-full h-full" role="img" aria-label="แผนภูมิวงกลมโรงพยาบาลปลายทางที่ส่งต่อ">
+                {slices.map(({ item, fraction, pathD, midAngle, labelX, labelY, color }) => {
+                  const isActive = hoveredHospital === item.name;
+                  const isDimmed = hoveredHospital !== null && !isActive;
+                  const offsetDist = isActive ? 6 : 0;
+                  const dx = Math.cos(midAngle) * offsetDist;
+                  const dy = Math.sin(midAngle) * offsetDist;
+
+                  return (
+                    <g
+                      key={item.name}
+                      transform={`translate(${dx}, ${dy})`}
+                      className="transition-transform duration-150 cursor-pointer"
+                      onMouseEnter={() => setHoveredHospital(item.name)}
+                      onMouseLeave={() => setHoveredHospital(null)}
+                      onClick={() =>
+                        setHoveredHospital((prev) => (prev === item.name ? null : item.name))
+                      }
+                    >
+                      <path
+                        d={pathD}
+                        fill={color.hex}
+                        stroke="#FFFFFF"
+                        strokeWidth={2}
+                        opacity={isDimmed ? 0.38 : 1}
+                      >
+                        <title>
+                          {item.name}: {item.count.toLocaleString()} ราย ({item.pct}%) · T1-T2 {item.triage12Count} ราย · โรคหลัก: {item.topDiagnosis}
+                        </title>
+                      </path>
+                      {fraction >= 0.08 && (
+                        <text
+                          x={labelX}
+                          y={labelY}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          className="fill-white text-[10px] font-bold font-mono-tabular pointer-events-none"
+                        >
+                          {item.pct.toFixed(0)}%
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+            ) : (
+              <div className="relative w-full h-full">
+                <svg viewBox="0 0 220 220" className="w-full h-full -rotate-90" role="img" aria-label="แผนภูมิโดนัทโรงพยาบาลปลายทางที่ส่งต่อ">
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={donutR}
+                    fill="none"
+                    stroke="#F1F5F9"
+                    strokeWidth="32"
+                  />
+                  {slices.map(({ item, strokeDasharray, strokeDashoffset, color }) => {
+                    const isActive = hoveredHospital === item.name;
+                    const isDimmed = hoveredHospital !== null && !isActive;
+                    return (
+                      <circle
+                        key={item.name}
+                        cx={cx}
+                        cy={cy}
+                        r={donutR}
+                        fill="none"
+                        stroke={color.hex}
+                        strokeWidth={isActive ? 36 : 32}
+                        strokeDasharray={strokeDasharray}
+                        strokeDashoffset={strokeDashoffset}
+                        opacity={isDimmed ? 0.35 : 1}
+                        className="transition-all duration-150 cursor-pointer"
+                        onMouseEnter={() => setHoveredHospital(item.name)}
+                        onMouseLeave={() => setHoveredHospital(null)}
+                        onClick={() =>
+                          setHoveredHospital((prev) => (prev === item.name ? null : item.name))
+                        }
+                      >
+                        <title>
+                          {item.name}: {item.count.toLocaleString()} ราย ({item.pct}%) · T1-T2 {item.triage12Count} ราย
+                        </title>
+                      </circle>
+                    );
+                  })}
+                </svg>
+
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6 pointer-events-none">
+                  <span className="text-[11px] text-slate-500 truncate max-w-[116px]">
+                    {focusedItem ? focusedItem.shortLabel : 'ส่งต่อทั้งหมด'}
+                  </span>
+                  <span className="text-lg font-bold font-mono-tabular text-slate-900 mt-0.5">
+                    {focusedItem ? `${focusedItem.pct}%` : totalRefer.toLocaleString()}
+                  </span>
+                  <span className="text-[11px] font-mono-tabular text-slate-500">
+                    {focusedItem ? `${focusedItem.count.toLocaleString()} ราย` : 'ราย'}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="text-[11px] text-slate-500 text-center mt-1 min-h-[16px]">
+            {focusedItem ? (
+              <span>
+                <strong className="text-slate-900">{focusedItem.name}</strong> ·{' '}
+                <span className="font-mono-tabular">
+                  {focusedItem.count.toLocaleString()} ราย ({focusedItem.pct}%)
+                </span>{' '}
+                · เฉลี่ย {focusedItem.avgLosMin} น.
+              </span>
+            ) : (
+              'ชี้หรือแตะส่วนของกราฟเพื่อดูรายละเอียดโรงพยาบาลปลายทาง'
+            )}
+          </div>
+        </div>
+
+        <div className="lg:col-span-8 overflow-x-auto border border-slate-200 rounded-lg">
+          <table className="w-full text-xs border-collapse">
+            <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+              <tr>
+                <th className="py-2 px-3 text-left font-semibold">โรงพยาบาลปลายทาง</th>
+                <th className="py-2 px-2.5 text-right font-semibold">จำนวน (ราย)</th>
+                <th className="py-2 px-2.5 text-right font-semibold">สัดส่วน</th>
+                <th className="py-2 px-2.5 text-right font-semibold">เคส T1–T2</th>
+                <th className="py-2 px-2.5 text-right font-semibold">รอส่งต่อเฉลี่ย</th>
+                <th className="py-2 px-3 text-left font-semibold">โรค/สาเหตุหลัก</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {items.map((item) => {
+                const isActive = hoveredHospital === item.name;
+                const swatch =
+                  REFER_HOSPITAL_COLORS[item.name]?.swatchClass ?? 'bg-slate-500';
+                return (
+                  <tr
+                    key={item.name}
+                    onMouseEnter={() => setHoveredHospital(item.name)}
+                    onMouseLeave={() => setHoveredHospital(null)}
+                    onClick={() =>
+                      setHoveredHospital((prev) => (prev === item.name ? null : item.name))
+                    }
+                    className={`transition-colors cursor-pointer ${
+                      isActive ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <td className="py-2 px-3 font-medium text-slate-800 whitespace-nowrap">
+                      <span className="inline-flex items-center gap-2">
+                        <span className={`w-2.5 h-2.5 rounded-sm shrink-0 ${swatch}`} />
+                        <span>{item.name}</span>
+                      </span>
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono-tabular font-semibold text-slate-900">
+                      {item.count.toLocaleString()}
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono-tabular text-slate-700">
+                      {item.pct.toFixed(1)}%
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono-tabular text-red-700 font-medium">
+                      {item.triage12Count.toLocaleString()}
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono-tabular text-slate-700">
+                      {item.avgLosMin} น.
+                    </td>
+                    <td className="py-2 px-3 text-slate-600 max-w-[200px] truncate" title={item.topDiagnosis}>
+                      {item.topDiagnosis}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const WORKLOAD_TRIAGE_STYLE: Record<
+  TriageLevel,
+  { label: string; bar: string; text: string; hex: string }
+> = {
+  1: { label: 'T1 วิกฤต', bar: 'bg-[#B91C1C]', text: 'text-white', hex: '#B91C1C' },
+  2: { label: 'T2 ฉุกเฉิน', bar: 'bg-[#F97316]', text: 'text-slate-950', hex: '#F97316' },
+  3: { label: 'T3 เร่งด่วน', bar: 'bg-[#FDE047]', text: 'text-slate-950', hex: '#FDE047' },
+  4: { label: 'T4 กึ่งเร่งด่วน', bar: 'bg-[#15803D]', text: 'text-white', hex: '#15803D' },
+  5: { label: 'T5 ไม่เร่งด่วน', bar: 'bg-[#1D4ED8]', text: 'text-white', hex: '#1D4ED8' },
+};
+
+const WORKLOAD_SHIFT_STYLE: Record<ShiftKey, { label: string; bar: string }> = {
+  morning: { label: 'เวรเช้า (08–16 น.)', bar: 'bg-[#0F294A]' },
+  afternoon: { label: 'เวรบ่าย (16–24 น.)', bar: 'bg-[#2563EB]' },
+  night: { label: 'เวรดึก (00–08 น.)', bar: 'bg-[#64748B]' },
+};
+
+const STAFFING_STATUS_CLASS: Record<
+  'เหมาะสม' | 'ภาระงานสูง' | 'ควรเสริมกำลัง',
+  string
+> = {
+  เหมาะสม: 'text-emerald-700 bg-emerald-50 border-emerald-200',
+  ภาระงานสูง: 'text-amber-800 bg-amber-50 border-amber-200',
+  ควรเสริมกำลัง: 'text-red-700 bg-red-50 border-red-200',
+};
+
+export function SectionNurseShiftWorkload({
+  summary,
+  monthVisits,
+  rosters,
+  selectedDay = null,
+  onOpenRoster,
+  compact = false,
+}: {
+  summary: MonthlySummaryMetrics;
+  monthVisits?: ErVisitRecord[];
+  rosters?: DailyDutyRoster[];
+  selectedDay?: number | null;
+  onOpenRoster?: () => void;
+  compact?: boolean;
+}) {
+  const [viewMode, setViewMode] = useState<'shift' | 'individual'>('shift');
+  const [individualStack, setIndividualStack] = useState<'shift' | 'triage'>('shift');
+  const [focusedShift, setFocusedShift] = useState<ShiftKey | null>(null);
+  const [focusedNurse, setFocusedNurse] = useState<string | null>(null);
+
+  const shiftItems = useMemo(() => {
+    if (monthVisits && rosters && rosters.length > 0) {
+      return computeNurseShiftWorkload(
+        monthVisits,
+        summary.daysInMonth,
+        selectedDay,
+        rosters,
+      );
+    }
+    return summary.nurseShiftWorkload;
+  }, [monthVisits, rosters, selectedDay, summary.daysInMonth, summary.nurseShiftWorkload]);
+
+  const individualItems = useMemo(() => {
+    if (!monthVisits || !rosters || rosters.length === 0) return [];
+    return computeIndividualNurseWorkload(monthVisits, rosters, selectedDay);
+  }, [monthVisits, rosters, selectedDay]);
+
+  const maxShiftPatients = useMemo(
+    () => Math.max(1, ...shiftItems.map((s) => s.totalPatients)),
+    [shiftItems],
+  );
+
+  const maxRatioValue = useMemo(
+    () =>
+      Math.max(
+        14,
+        ...shiftItems.map((s) => Math.max(s.patientsPerNursePerShift, s.targetMaxRatio * 1.25)),
+      ),
+    [shiftItems],
+  );
+
+  const maxIndividualPatients = useMemo(
+    () => Math.max(1, ...individualItems.map((n) => n.estimatedPatientsTotal)),
+    [individualItems],
+  );
+
+  const totalAllPatients = useMemo(
+    () => shiftItems.reduce((sum, s) => sum + s.totalPatients, 0),
+    [shiftItems],
+  );
+
+  const busiestShift = useMemo(
+    () => [...shiftItems].sort((a, b) => b.totalPatients - a.totalPatients)[0],
+    [shiftItems],
+  );
+
+  const highestRatioShift = useMemo(
+    () =>
+      [...shiftItems].sort(
+        (a, b) => b.patientsPerNursePerShift - a.patientsPerNursePerShift,
+      )[0],
+    [shiftItems],
+  );
+
+  const shiftsNeedingStaff = useMemo(
+    () => shiftItems.filter((s) => s.staffingStatus === 'ควรเสริมกำลัง'),
+    [shiftItems],
+  );
+
+  const activeIndividual = individualItems.find((n) => n.name === focusedNurse) ?? null;
+
+  return (
+    <div className="space-y-4">
+      {/* Summary Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="border border-slate-200 rounded-lg p-3 bg-slate-50/70">
+          <div className="text-[11px] font-medium text-slate-600">
+            ผลัดที่ผู้ป่วยสูงสุด
+          </div>
+          <div className="mt-1 flex items-baseline justify-between gap-2">
+            <span className="text-sm font-bold text-[#0F294A] whitespace-nowrap">
+              {busiestShift?.label ?? '-'}
+            </span>
+            <span className="text-base font-bold font-mono-tabular text-slate-900">
+              {busiestShift ? `${busiestShift.totalPatients.toLocaleString()} ราย (${busiestShift.pct.toFixed(1)}%)` : '-'}
+            </span>
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5 font-mono-tabular">
+            {busiestShift ? `เฉลี่ย ${busiestShift.avgPatientsPerDay} ราย/เวร · T1–T2 ${busiestShift.highAcuityCount} ราย` : ''}
+          </div>
+        </div>
+
+        <div className="border border-slate-200 rounded-lg p-3 bg-slate-50/70">
+          <div className="text-[11px] font-medium text-slate-600">
+            ภาระงานเฉลี่ยสูงสุดต่อพยาบาล
+          </div>
+          <div className="mt-1 flex items-baseline justify-between gap-2">
+            <span className="text-sm font-bold text-[#0F294A] whitespace-nowrap">
+              {highestRatioShift?.label ?? '-'}
+            </span>
+            <span className="text-base font-bold font-mono-tabular text-slate-900">
+              {highestRatioShift
+                ? `${highestRatioShift.patientsPerNursePerShift} ราย/คน`
+                : '-'}
+            </span>
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5 font-mono-tabular">
+            {highestRatioShift
+              ? `เกณฑ์เป้าหมาย ≤ ${highestRatioShift.targetMaxRatio} ราย/คน/เวร (ประจำ ${highestRatioShift.avgNursesOnDuty} คน)`
+              : ''}
+          </div>
+        </div>
+
+        <div className="border border-slate-200 rounded-lg p-3 bg-slate-50/70 flex flex-col justify-between">
+          <div>
+            <div className="text-[11px] font-medium text-slate-600">
+              ข้อเสนอแนะอัตรากำลังพยาบาล
+            </div>
+            <div className="mt-1 text-sm font-bold text-slate-900">
+              {shiftsNeedingStaff.length > 0
+                ? `ควรเสริมกำลัง ${shiftsNeedingStaff.map((s) => s.label).join(', ')}`
+                : 'อัตรากำลังเพียงพอตามเกณฑ์ทุกผลัด'}
+            </div>
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            {rosters && rosters.length > 0
+              ? 'คำนวณเชื่อมโยงกับตารางเวรปัจจุบันแบบเรียลไทม์'
+              : 'คำนวณจากเกณฑ์มาตรฐาน 3 / 3 / 2 คนต่อเวร'}
+          </div>
+        </div>
+      </div>
+
+      {/* Mode Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          role="tablist"
+          aria-label="มุมมองภาระงานพยาบาล"
+          className="inline-flex bg-slate-100 p-1 rounded-lg border border-slate-200"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'shift'}
+            onClick={() => setViewMode('shift')}
+            className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              viewMode === 'shift'
+                ? 'bg-[#0F294A] text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            ภาระงานตามผลัดเวร
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'individual'}
+            disabled={individualItems.length === 0}
+            onClick={() => setViewMode('individual')}
+            className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              viewMode === 'individual'
+                ? 'bg-[#0F294A] text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            สัดส่วนรายบุคคล (RN)
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {viewMode === 'individual' && (
+            <div className="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs">
+              <button
+                type="button"
+                onClick={() => setIndividualStack('shift')}
+                className={`min-h-[34px] px-2.5 py-1 rounded-md font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                  individualStack === 'shift'
+                    ? 'bg-white text-[#0F294A] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                แยกตามผลัดเวร
+              </button>
+              <button
+                type="button"
+                onClick={() => setIndividualStack('triage')}
+                className={`min-h-[34px] px-2.5 py-1 rounded-md font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                  individualStack === 'triage'
+                    ? 'bg-white text-[#0F294A] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                แยกตาม Triage
+              </button>
+            </div>
+          )}
+
+          {onOpenRoster && (
+            <button
+              type="button"
+              onClick={onOpenRoster}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-[#0F294A] hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <CalendarClock className="w-3.5 h-3.5" />
+              จัดตารางเวรแพทย์/พยาบาล
+            </button>
+          )}
+        </div>
+      </div>
+
+      {viewMode === 'shift' ? (
+        <div className="space-y-4">
+          <div className={`grid grid-cols-1 ${compact ? 'lg:grid-cols-2' : 'lg:grid-cols-12'} gap-4`}>
+            {/* Chart 1: Stacked Bar Chart — Patients Triaged & Cared per Shift by Triage 1-5 */}
+            <div className={`${compact ? '' : 'lg:col-span-7'} border border-slate-200 rounded-lg p-3.5`}>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div>
+                  <h4 className="text-xs font-bold text-[#0F294A]">
+                    จำนวนผู้ป่วยที่คัดกรอง (Triage) และดูแลแยกตามผลัดเวร
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    แสดงสัดส่วนระดับความรุนแรง Triage 1–5 ในแต่ละผลัด 8 ชั่วโมง
+                  </p>
+                </div>
+                <div className="text-[11px] font-mono-tabular text-slate-600">
+                  รวม {totalAllPatients.toLocaleString()} ราย
+                </div>
+              </div>
+
+              <div className="space-y-3.5">
+                {shiftItems.map((item) => {
+                  const isFocused = focusedShift === null || focusedShift === item.shiftKey;
+                  const barScalePct = (item.totalPatients / maxShiftPatients) * 100;
+                  return (
+                    <div
+                      key={item.shiftKey}
+                      onMouseEnter={() => setFocusedShift(item.shiftKey)}
+                      onMouseLeave={() => setFocusedShift(null)}
+                      onClick={() =>
+                        setFocusedShift((prev) =>
+                          prev === item.shiftKey ? null : item.shiftKey,
+                        )
+                      }
+                      className={`rounded-md p-2 -mx-2 transition-colors cursor-pointer ${
+                        focusedShift === item.shiftKey ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                      } ${isFocused ? 'opacity-100' : 'opacity-45'}`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs mb-1.5">
+                        <div className="min-w-0">
+                          <span className="font-bold text-slate-900">{item.label}</span>{' '}
+                          <span className="text-[11px] text-slate-500 font-mono-tabular">
+                            ({item.timeRange})
+                          </span>
+                        </div>
+                        <div className="font-mono-tabular text-right whitespace-nowrap shrink-0">
+                          <span className="font-bold text-slate-900">
+                            {item.totalPatients.toLocaleString()}
+                          </span>{' '}
+                          <span className="text-slate-500">ราย ({item.pct.toFixed(1)}%)</span>
+                        </div>
+                      </div>
+
+                      <div className="h-7 w-full bg-slate-100 rounded overflow-hidden flex items-center">
+                        <div
+                          className="h-full flex overflow-hidden rounded transition-all duration-300"
+                          style={{ width: `${Math.max(barScalePct, item.totalPatients > 0 ? 4 : 0)}%` }}
+                        >
+                          {([1, 2, 3, 4, 5] as TriageLevel[]).map((lvl) => {
+                            const cnt = item.triageCounts[lvl];
+                            if (cnt <= 0) return null;
+                            const segPct =
+                              item.totalPatients > 0 ? (cnt / item.totalPatients) * 100 : 0;
+                            return (
+                              <div
+                                key={lvl}
+                                title={`${item.label} · ${WORKLOAD_TRIAGE_STYLE[lvl].label}: ${cnt.toLocaleString()} ราย (${segPct.toFixed(1)}%)`}
+                                className={`${WORKLOAD_TRIAGE_STYLE[lvl].bar} ${WORKLOAD_TRIAGE_STYLE[lvl].text} h-full border-r border-white/40 last:border-r-0 flex items-center justify-center text-[10px] font-mono-tabular font-bold overflow-hidden`}
+                                style={{ width: `${segPct}%` }}
+                              >
+                                {segPct >= 14 ? cnt : ''}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-slate-600 font-mono-tabular">
+                        <span>
+                          T1: {item.triageCounts[1]} · T2: {item.triageCounts[2]} · T3:{' '}
+                          {item.triageCounts[3]} · T4: {item.triageCounts[4]} · T5:{' '}
+                          {item.triageCounts[5]}
+                        </span>
+                        <span className="text-red-700 font-medium">
+                          วิกฤต T1–T2: {item.highAcuityCount} ราย ({item.highAcuityPct}%)
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Legend */}
+              <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[11px] text-slate-600">
+                {([1, 2, 3, 4, 5] as TriageLevel[]).map((lvl) => (
+                  <span key={lvl} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className={`w-2.5 h-2.5 rounded-xs ${WORKLOAD_TRIAGE_STYLE[lvl].bar}`} />
+                    <span>{WORKLOAD_TRIAGE_STYLE[lvl].label}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {/* Chart 2: Patients-per-Nurse Ratio vs Benchmark Bar Chart */}
+            <div className={`${compact ? '' : 'lg:col-span-5'} border border-slate-200 rounded-lg p-3.5 flex flex-col justify-between`}>
+              <div>
+                <h4 className="text-xs font-bold text-[#0F294A]">
+                  อัตราส่วนผู้ป่วยต่อพยาบาล 1 คน/เวร เทียบเกณฑ์
+                </h4>
+                <p className="text-[11px] text-slate-500 mb-3">
+                  เส้นประคือเกณฑ์ภาระงานเป้าหมาย (เช้า/บ่าย ≤ 12, ดึก ≤ 10 ราย/คน/เวร)
+                </p>
+
+                <div className="space-y-4">
+                  {shiftItems.map((item) => {
+                    const ratioWidth = Math.min(
+                      100,
+                      (item.patientsPerNursePerShift / maxRatioValue) * 100,
+                    );
+                    const targetLeft = Math.min(
+                      98,
+                      (item.targetMaxRatio / maxRatioValue) * 100,
+                    );
+                    const barColor =
+                      item.staffingStatus === 'ควรเสริมกำลัง'
+                        ? 'bg-red-600'
+                        : item.staffingStatus === 'ภาระงานสูง'
+                          ? 'bg-amber-500'
+                          : 'bg-[#0F294A]';
+
+                    return (
+                      <div
+                        key={item.shiftKey}
+                        onMouseEnter={() => setFocusedShift(item.shiftKey)}
+                        onMouseLeave={() => setFocusedShift(null)}
+                        className={`rounded-md p-1.5 -mx-1.5 transition-colors ${
+                          focusedShift === item.shiftKey ? 'bg-blue-50/70' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs mb-1">
+                          <span className="font-semibold text-slate-800 whitespace-nowrap">
+                            {item.label}{' '}
+                            <span className="text-[11px] text-slate-500 font-normal font-mono-tabular">
+                              ({item.avgNursesOnDuty} RN/เวร)
+                            </span>
+                          </span>
+                          <span className="font-mono-tabular font-bold text-slate-900 whitespace-nowrap">
+                            {item.patientsPerNursePerShift} ราย/คน
+                          </span>
+                        </div>
+                        <div className="relative h-6 w-full bg-slate-100 rounded overflow-hidden">
+                          <div
+                            className={`h-full rounded transition-all duration-300 ${barColor}`}
+                            style={{ width: `${Math.max(ratioWidth, item.patientsPerNursePerShift > 0 ? 3 : 0)}%` }}
+                          />
+                          <div
+                            title={`เกณฑ์เป้าหมาย ≤ ${item.targetMaxRatio} ราย/คน/เวร`}
+                            className="absolute top-0 bottom-0 border-l-2 border-dashed border-slate-700"
+                            style={{ left: `${targetLeft}%` }}
+                          />
+                        </div>
+                        <div className="mt-1 flex items-center justify-between text-[11px]">
+                          <span className="text-slate-500 font-mono-tabular">
+                            เป้า ≤ {item.targetMaxRatio} · แนะนำ {item.recommendedNurses} RN/เวร
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap ${STAFFING_STATUS_CLASS[item.staffingStatus]}`}
+                          >
+                            {item.staffingStatus}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="mt-4 pt-2.5 border-t border-slate-100 text-[11px] text-slate-500">
+                ปรับจำนวนพยาบาลในหน้า &ldquo;ตารางเวรแพทย์/พยาบาล&rdquo; เพื่อจำลองและวางแผนอัตรากำลังได้ทันที
+              </div>
+            </div>
+          </div>
+
+          {/* 24-Hour Workload Distribution Comparison: Morning vs Afternoon vs Night */}
+          {monthVisits && monthVisits.length > 0 && (
+            <ShiftWorkloadComparison
+              monthVisits={monthVisits}
+              daysInMonth={summary.daysInMonth}
+              selectedDay={selectedDay}
+              shiftItems={shiftItems}
+            />
+          )}
+
+          {/* Crisp Staffing Summary Table */}
+          <div className="overflow-x-auto border border-slate-200 rounded-lg">
+            <table className="w-full text-xs border-collapse">
+              <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                <tr>
+                  <th className="py-2 px-3 text-left font-semibold whitespace-nowrap">ผลัดเวร</th>
+                  <th className="py-2 px-2.5 text-right font-semibold whitespace-nowrap">ผู้ป่วยรวม</th>
+                  <th className="py-2 px-2.5 text-right font-semibold whitespace-nowrap">สัดส่วน</th>
+                  <th className="py-2 px-2.5 text-right font-semibold whitespace-nowrap">เฉลี่ย/วัน</th>
+                  <th className="py-2 px-2.5 text-right font-semibold whitespace-nowrap">T1–T2</th>
+                  <th className="py-2 px-2.5 text-right font-semibold whitespace-nowrap">พยาบาล/เวร</th>
+                  <th className="py-2 px-2.5 text-right font-semibold whitespace-nowrap">ผู้ป่วย/RN/เวร</th>
+                  <th className="py-2 px-2.5 text-right font-semibold whitespace-nowrap">กำลังคนแนะนำ</th>
+                  <th className="py-2 px-3 text-center font-semibold whitespace-nowrap">สถานะ</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {shiftItems.map((item) => (
+                  <tr
+                    key={item.shiftKey}
+                    onMouseEnter={() => setFocusedShift(item.shiftKey)}
+                    onMouseLeave={() => setFocusedShift(null)}
+                    className={`transition-colors ${
+                      focusedShift === item.shiftKey ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <td className="py-2 px-3 font-medium text-slate-900 whitespace-nowrap">
+                      {item.label}{' '}
+                      <span className="text-[11px] text-slate-500 font-mono-tabular">
+                        ({item.timeRange})
+                      </span>
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono-tabular font-semibold text-slate-900">
+                      {item.totalPatients.toLocaleString()}
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono-tabular text-slate-700">
+                      {item.pct.toFixed(1)}%
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono-tabular text-slate-700">
+                      {item.avgPatientsPerDay}
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono-tabular text-red-700 font-medium">
+                      {item.highAcuityCount.toLocaleString()}
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono-tabular text-slate-800">
+                      {item.avgNursesOnDuty}
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono-tabular font-bold text-[#0F294A]">
+                      {item.patientsPerNursePerShift}
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono-tabular text-slate-700">
+                      {item.recommendedNurses} RN
+                    </td>
+                    <td className="py-2 px-3 text-center whitespace-nowrap">
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded border text-[11px] font-semibold ${STAFFING_STATUS_CLASS[item.staffingStatus]}`}
+                      >
+                        {item.staffingStatus}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        /* Individual RN Horizontal Stacked Bar View */
+        <div className="space-y-4">
+          <div className="border border-slate-200 rounded-lg p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h4 className="text-xs font-bold text-[#0F294A]">
+                  สัดส่วนจำนวนผู้ป่วยที่พยาบาลแต่ละท่านคัดกรองและดูแล (เฉลี่ยหารตามทีมเวร)
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  {activeIndividual
+                    ? `${activeIndividual.name}: ${activeIndividual.shiftCount} เวร · ดูแลประมาณ ${activeIndividual.estimatedPatientsTotal.toLocaleString()} ราย (${activeIndividual.patientSharePct.toFixed(1)}%) · เฉลี่ย ${activeIndividual.avgPatientsPerShift} ราย/เวร`
+                    : 'ชี้หรือแตะแท่งกราฟเพื่อดูรายละเอียดภาระงานรายบุคคล'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
+                {individualStack === 'shift'
+                  ? (['morning', 'afternoon', 'night'] as ShiftKey[]).map((sk) => (
+                      <span key={sk} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                        <span className={`w-2.5 h-2.5 rounded-xs ${WORKLOAD_SHIFT_STYLE[sk].bar}`} />
+                        <span>{WORKLOAD_SHIFT_STYLE[sk].label}</span>
+                      </span>
+                    ))
+                  : ([1, 2, 3, 4, 5] as TriageLevel[]).map((lvl) => (
+                      <span key={lvl} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                        <span className={`w-2.5 h-2.5 rounded-xs ${WORKLOAD_TRIAGE_STYLE[lvl].bar}`} />
+                        <span>{WORKLOAD_TRIAGE_STYLE[lvl].label}</span>
+                      </span>
+                    ))}
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              {individualItems.map((nurse) => {
+                const isActive = focusedNurse === nurse.name;
+                const widthPct =
+                  (nurse.estimatedPatientsTotal / maxIndividualPatients) * 100;
+                const shiftSum = Math.max(
+                  1,
+                  nurse.morningPatients + nurse.afternoonPatients + nurse.nightPatients,
+                );
+                const triageSum = Math.max(
+                  1,
+                  ([1, 2, 3, 4, 5] as TriageLevel[]).reduce(
+                    (s, l) => s + nurse.triageCounts[l],
+                    0,
+                  ),
+                );
+
+                return (
+                  <div
+                    key={nurse.name}
+                    onMouseEnter={() => setFocusedNurse(nurse.name)}
+                    onMouseLeave={() => setFocusedNurse(null)}
+                    onClick={() =>
+                      setFocusedNurse((prev) =>
+                        prev === nurse.name ? null : nurse.name,
+                      )
+                    }
+                    className={`rounded-md p-1.5 -mx-1.5 transition-colors cursor-pointer ${
+                      isActive ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-2">
+                      <div className="sm:col-span-4 min-w-0">
+                        <div className="text-xs font-semibold text-slate-900 truncate">
+                          {nurse.name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 font-mono-tabular">
+                          {nurse.shiftCount} เวร (ช{nurse.morningShifts}/บ{nurse.afternoonShifts}/ด{nurse.nightShifts})
+                        </div>
+                      </div>
+                      <div className="sm:col-span-6">
+                        <div className="h-5 w-full bg-slate-100 rounded overflow-hidden">
+                          <div
+                            className="h-full flex overflow-hidden rounded transition-all duration-300"
+                            style={{
+                              width: `${Math.max(widthPct, nurse.estimatedPatientsTotal > 0 ? 3 : 0)}%`,
+                            }}
+                          >
+                            {individualStack === 'shift'
+                              ? (
+                                  [
+                                    ['morning', nurse.morningPatients],
+                                    ['afternoon', nurse.afternoonPatients],
+                                    ['night', nurse.nightPatients],
+                                  ] as [ShiftKey, number][]
+                                ).map(([sk, val]) => {
+                                  if (val <= 0) return null;
+                                  const p = (val / shiftSum) * 100;
+                                  return (
+                                    <div
+                                      key={sk}
+                                      title={`${nurse.name} · ${WORKLOAD_SHIFT_STYLE[sk].label}: ประมาณ ${val} ราย`}
+                                      className={`${WORKLOAD_SHIFT_STYLE[sk].bar} h-full border-r border-white/40 last:border-r-0`}
+                                      style={{ width: `${p}%` }}
+                                    />
+                                  );
+                                })
+                              : ([1, 2, 3, 4, 5] as TriageLevel[]).map((lvl) => {
+                                  const val = nurse.triageCounts[lvl];
+                                  if (val <= 0) return null;
+                                  const p = (val / triageSum) * 100;
+                                  return (
+                                    <div
+                                      key={lvl}
+                                      title={`${nurse.name} · ${WORKLOAD_TRIAGE_STYLE[lvl].label}: ประมาณ ${val} ราย`}
+                                      className={`${WORKLOAD_TRIAGE_STYLE[lvl].bar} h-full border-r border-white/40 last:border-r-0`}
+                                      style={{ width: `${p}%` }}
+                                    />
+                                  );
+                                })}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="sm:col-span-2 text-right font-mono-tabular whitespace-nowrap">
+                        <span className="text-xs font-bold text-slate-900">
+                          {nurse.estimatedPatientsTotal.toLocaleString()} ราย
+                        </span>
+                        <div className="text-[10px] text-slate-500">
+                          {nurse.patientSharePct.toFixed(1)}% · {nurse.avgPatientsPerShift}/เวร
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="text-[11px] text-slate-500">
+            หมายเหตุ: สัดส่วนรายบุคคลประมาณการจากการเฉลี่ยจำนวนผู้ป่วยที่มาถึงในแต่ละผลัดเวรให้แก่พยาบาล RN ที่ปฏิบัติหน้าที่ในผลัดนั้นตามตารางเวรจริง
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+
 

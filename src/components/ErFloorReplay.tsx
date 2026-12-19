@@ -12,9 +12,9 @@ import {
   ErVisitRecord,
   ErZone,
   ReplayPatientSnapshot,
-  TriageLevel,
 } from '../types/er';
 import { getReplaySnapshotAtMinute } from '../utils/erAnalytics';
+import { HIGH_CONTRAST_TRIAGE, TriageLegendBar } from './TriageBadge';
 
 interface ErFloorReplayProps {
   monthVisits: ErVisitRecord[];
@@ -33,14 +33,6 @@ const ZONES: { id: ErZone; title: string; capacity: number; tone: string }[] = [
   { id: 'Fast Track', title: 'ตรวจด่วน (Fast Track)', capacity: 4, tone: 'bg-emerald-50/40 border-emerald-200' },
   { id: 'Waiting', title: 'จุดรอตรวจ/รอญาติ (Waiting)', capacity: 10, tone: 'bg-slate-50 border-slate-200' },
 ];
-
-const TRIAGE_CHIP: Record<TriageLevel, string> = {
-  1: 'bg-red-600 text-white',
-  2: 'bg-orange-500 text-white',
-  3: 'bg-amber-400 text-slate-900',
-  4: 'bg-emerald-600 text-white',
-  5: 'bg-slate-300 text-slate-800',
-};
 
 function formatMinuteOfDay(min: number): string {
   const h = Math.floor(min / 60) % 24;
@@ -323,21 +315,26 @@ export function ErFloorReplay({
                   </div>
                 ) : (
                   <div className="flex flex-wrap gap-1.5">
-                    {list.map((p) => (
-                      <div
-                        key={p.id}
-                        title={`${p.clinic} · ${p.diagnosis} · อยู่ใน ER ${p.elapsedMin} นาที${p.waitingDoctor ? ' (รอพบแพทย์)' : ''}`}
-                        className={`px-2 py-1 rounded-md text-[11px] font-mono-tabular font-semibold flex items-center gap-1.5 shadow-2xs ${
-                          TRIAGE_CHIP[p.triageLevel]
-                        } ${p.elapsedMin >= 240 ? 'ring-2 ring-red-700' : ''}`}
-                      >
-                        <span>T{p.triageLevel}</span>
-                        <span>{p.elapsedMin}น.</span>
-                        {p.waitingDoctor && (
-                          <span className="text-[9px] opacity-85">รอแพทย์</span>
-                        )}
-                      </div>
-                    ))}
+                    {list.map((p) => {
+                      const tSpec = HIGH_CONTRAST_TRIAGE[p.triageLevel];
+                      const TIcon = tSpec.Icon;
+                      return (
+                        <div
+                          key={p.id}
+                          title={`${tSpec.name} · ${p.clinic} · ${p.diagnosis} · อยู่ใน ER ${p.elapsedMin} นาที${p.waitingDoctor ? ' (รอพบแพทย์)' : ''}`}
+                          className={`min-h-[32px] sm:min-h-0 px-2.5 py-1 sm:px-2 sm:py-1 rounded-lg sm:rounded-md text-xs sm:text-[11px] font-mono-tabular font-extrabold sm:font-bold flex items-center gap-1.5 sm:gap-1 ${
+                            tSpec.chipClass
+                          } ${p.elapsedMin >= 240 ? 'ring-2 ring-red-700 ring-offset-1' : ''}`}
+                        >
+                          <TIcon className="w-3.5 h-3.5 sm:w-3 sm:h-3 shrink-0" strokeWidth={2.8} />
+                          <span>T{p.triageLevel}</span>
+                          <span>{p.elapsedMin}น.</span>
+                          {p.waitingDoctor && (
+                            <span className="text-[10px] sm:text-[9px] font-semibold opacity-95">รอแพทย์</span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -347,14 +344,11 @@ export function ErFloorReplay({
       </div>
 
       {/* Legend */}
-      <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-600 pt-1">
-        <span className="font-semibold text-slate-700">ระดับ Triage:</span>
-        <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-red-600" /> T1 วิกฤต</span>
-        <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-orange-500" /> T2 ฉุกเฉิน</span>
-        <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-amber-400" /> T3 เร่งด่วน</span>
-        <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-emerald-600" /> T4 กึ่งเร่งด่วน</span>
-        <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-slate-300" /> T5 ไม่เร่งด่วน</span>
-        <span className="text-red-700 font-medium">· กรอบแดง = อยู่ใน ER ≥ 4 ชม.</span>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1">
+        <TriageLegendBar />
+        <span className="text-[11px] text-red-700 font-semibold">
+          · กรอบแดง = อยู่ใน ER ≥ 4 ชม.
+        </span>
       </div>
     </div>
   );

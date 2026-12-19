@@ -258,6 +258,7 @@ export function exportSsjExcelWorkbook(params: {
     รอพบแพทย์_นาที: v.doctorWaitMin,
     ระยะเวลาใน_ER_นาที: v.losMin,
     การจำหน่าย_ส่งต่อ: v.disposition,
+    ปลายทางส่งต่อ: v.referDestination ?? '-',
     ค่าใช้จ่ายประมาณการ_บาท: v.estimatedCostThb ?? 0,
     กลับมาซ้ำ_48ชม: v.revisit48h ? 'ใช่' : 'ไม่ใช่',
   }));
@@ -277,6 +278,7 @@ export function exportSsjExcelWorkbook(params: {
     { wch: 16 },
     { wch: 18 },
     { wch: 24 },
+    { wch: 26 },
     { wch: 22 },
     { wch: 15 },
   ];
@@ -320,6 +322,100 @@ export function exportSsjExcelWorkbook(params: {
     { wch: 22 },
   ];
   XLSX.utils.book_append_sheet(wb, wsIns, 'สิทธิ์การรักษาและค่าใช้จ่าย');
+
+  // Sheet 6: ปลายทางส่งต่อ (Refer Out)
+  const referRows = summary.referDestinations.map((dest) => ({
+    โรงพยาบาลปลายทาง: dest.name,
+    จำนวนผู้ป่วยส่งต่อ_ราย: dest.count,
+    สัดส่วน_ร้อยละ: dest.pct,
+    เคสวิกฤต_T1_T2_ราย: dest.triage12Count,
+    รอส่งต่อเฉลี่ย_นาที: dest.avgLosMin,
+    โรคหรือสาเหตุหลัก: dest.topDiagnosis,
+  }));
+  const wsRefer = XLSX.utils.json_to_sheet(
+    referRows.length > 0
+      ? referRows
+      : [{ โรงพยาบาลปลายทาง: 'ไม่มีรายการส่งต่อในช่วงเวลาที่เลือก', จำนวนผู้ป่วยส่งต่อ_ราย: 0 }],
+  );
+  wsRefer['!cols'] = [
+    { wch: 28 },
+    { wch: 20 },
+    { wch: 15 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 28 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsRefer, 'ปลายทางส่งต่อ (Refer Out)');
+
+  // Sheet 7: ภาระงานพยาบาลต่อเวร
+  const nurseRows = summary.nurseShiftWorkload.map((sw) => ({
+    ผลัดเวร: `${sw.label} (${sw.timeRange})`,
+    จำนวนผู้ป่วยรวม_ราย: sw.totalPatients,
+    สัดส่วน_ร้อยละ: sw.pct,
+    เฉลี่ยต่อวัน_ราย: sw.avgPatientsPerDay,
+    เคสวิกฤต_T1_T2_ราย: sw.highAcuityCount,
+    Triage_1: sw.triageCounts[1],
+    Triage_2: sw.triageCounts[2],
+    Triage_3: sw.triageCounts[3],
+    Triage_4: sw.triageCounts[4],
+    Triage_5: sw.triageCounts[5],
+    พยาบาลเฉลี่ยต่อเวร_คน: sw.avgNursesOnDuty,
+    ผู้ป่วยต่อพยาบาลต่อเวร: sw.patientsPerNursePerShift,
+    กำลังคนแนะนำ_คน: sw.recommendedNurses,
+    สถานะอัตรากำลัง: sw.staffingStatus,
+  }));
+  const wsNurse = XLSX.utils.json_to_sheet(nurseRows);
+  wsNurse['!cols'] = [
+    { wch: 24 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 15 },
+    { wch: 18 },
+    { wch: 9 },
+    { wch: 9 },
+    { wch: 9 },
+    { wch: 9 },
+    { wch: 9 },
+    { wch: 20 },
+    { wch: 20 },
+    { wch: 16 },
+    { wch: 16 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsNurse, 'ภาระงานพยาบาลต่อเวร');
+
+  // Sheet 8: อุบัติเหตุจราจรและยานพาหนะ
+  const trauma = summary.traumaAnalytics;
+  const traumaVehicleRows = trauma.vehicleBreakdown.map((v) => ({
+    ประเภทยานพาหนะ: v.vehicleType as string,
+    จำนวนเคส_ราย: v.count,
+    สัดส่วน_ร้อยละ: v.pct,
+    เคสวิกฤต_T1_T2_ราย: v.triage12Count,
+    บาดเจ็บศีรษะ_ราย: v.headInjuryCount,
+    ส่งต่อ_Refer_ราย: v.referCount,
+    หมายเหตุ: v.vehicleType === 'จักรยานยนต์'
+      ? `สวมหมวก ${trauma.helmetWornCount} / ไม่สวม ${trauma.noHelmetCount} / ไม่ระบุ ${trauma.helmetUnknownCount} (สวม ${trauma.helmetCompliancePct}%)`
+      : '-',
+  }));
+  traumaVehicleRows.push({
+    ประเภทยานพาหนะ: 'รวมอุบัติเหตุจราจรทั้งหมด',
+    จำนวนเคส_ราย: trauma.totalTrafficCases,
+    สัดส่วน_ร้อยละ: trauma.pctOfAllVisits,
+    เคสวิกฤต_T1_T2_ราย: trauma.triage12Count,
+    บาดเจ็บศีรษะ_ราย: trauma.headInjuryCount,
+    ส่งต่อ_Refer_ราย: trauma.referCount,
+    หมายเหตุ: `เกี่ยวข้องแอลกอฮอล์ ${trauma.alcoholSuspectedCount} ราย (${trauma.alcoholPct}%) · ช่วงพีค ${trauma.peakHourLabel}`,
+  });
+  const wsTrauma = XLSX.utils.json_to_sheet(traumaVehicleRows);
+  wsTrauma['!cols'] = [
+    { wch: 24 },
+    { wch: 15 },
+    { wch: 15 },
+    { wch: 18 },
+    { wch: 16 },
+    { wch: 15 },
+    { wch: 46 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsTrauma, 'อุบัติเหตุจราจรและยานพาหนะ');
 
   const filename = `donphut-er-ssj-${summary.monthKey}${selectedDay ? `-day${selectedDay}` : ''}.xlsx`;
   XLSX.writeFile(wb, filename);

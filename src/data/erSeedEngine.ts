@@ -4,7 +4,10 @@ import {
   ErTargetConfig,
   ErVisitRecord,
   ErZone,
+  HelmetUsageStatus,
   InsuranceRightType,
+  ReferDestinationHospital,
+  TrafficVehicleType,
   TriageLevel,
 } from '../types/er';
 
@@ -295,6 +298,85 @@ export function getMonthVisits(monthKey: string): ErVisitRecord[] {
           dispMultiplier,
       );
 
+      let referDestination: ReferDestinationHospital | undefined;
+      if (disposition === 'ส่งต่อ รพ.สระบุรี/ศูนย์') {
+        const rr = rand();
+        const isCriticalCardiacOrNeuro =
+          dxPick.name.includes('Chest pain') || dxPick.name.includes('Head injury');
+        const isOrthoOrTrauma =
+          dxPick.clinic === 'ออร์โธปิดิกส์' || dxPick.name.includes('Motorcycle accident');
+
+        if (isCriticalCardiacOrNeuro && triageLevel === 1) {
+          if (rr < 0.62) referDestination = 'รพ.สระบุรี';
+          else if (rr < 0.84) referDestination = 'รพ.ม.ธรรมศาสตร์/ศูนย์เฉพาะทาง';
+          else if (rr < 0.94) referDestination = 'รพ.พระพุทธบาท';
+          else referDestination = 'รพ.พระนครศรีอยุธยา';
+        } else if (isOrthoOrTrauma) {
+          if (rr < 0.45) referDestination = 'รพ.สระบุรี';
+          else if (rr < 0.68) referDestination = 'รพ.พระพุทธบาท';
+          else if (rr < 0.85) referDestination = 'รพ.พระนารายณ์มหาราช';
+          else if (rr < 0.93) referDestination = 'รพ.พระนครศรีอยุธยา';
+          else if (rr < 0.97) referDestination = 'รพ.ม.ธรรมศาสตร์/ศูนย์เฉพาะทาง';
+          else referDestination = 'รพ.เอกชน / ขอกลับภูมิลำเนา';
+        } else {
+          if (rr < 0.50) referDestination = 'รพ.สระบุรี';
+          else if (rr < 0.70) referDestination = 'รพ.พระพุทธบาท';
+          else if (rr < 0.81) referDestination = 'รพ.พระนารายณ์มหาราช';
+          else if (rr < 0.89) referDestination = 'รพ.พระนครศรีอยุธยา';
+          else if (rr < 0.96) referDestination = 'รพ.ม.ธรรมศาสตร์/ศูนย์เฉพาะทาง';
+          else referDestination = 'รพ.เอกชน / ขอกลับภูมิลำเนา';
+        }
+      }
+
+      // Road Accident & Helmet Surveillance (tailored for Don Phut community ER)
+      const isHolidayPeakMonth = monNum === 4 || monNum === 12; // Songkran & New Year
+      const isEveningOrNight = hour >= 16 || hour <= 4;
+      const isExplicitTraffic = dxPick.name.includes('Motorcycle accident');
+      const isPossibleTrafficDx =
+        dxPick.name.includes('Head injury') ||
+        dxPick.name.includes('Wound laceration') ||
+        dxPick.name.includes('Sprain / Strain');
+      const trafficProb = isHolidayPeakMonth ? 0.34 : 0.24;
+      const isRoadAccident =
+        isExplicitTraffic ||
+        (isPossibleTrafficDx && rand() < trafficProb * (isEveningOrNight ? 1.25 : 0.85));
+
+      let vehicleType: TrafficVehicleType | undefined;
+      let helmetStatus: HelmetUsageStatus | undefined;
+      let alcoholRelated: boolean | undefined;
+
+      if (isRoadAccident) {
+        if (isExplicitTraffic) {
+          vehicleType = 'จักรยานยนต์';
+        } else {
+          const vr = rand();
+          if (vr < 0.56) vehicleType = 'จักรยานยนต์';
+          else if (vr < 0.72) vehicleType = 'รถยนต์ส่วนบุคคล';
+          else if (vr < 0.85) vehicleType = 'รถกระบะ/บรรทุก';
+          else if (vr < 0.92) vehicleType = 'จักรยาน';
+          else if (vr < 0.97) vehicleType = 'คนเดินเท้า';
+          else vehicleType = 'รถโดยสาร/อื่นๆ';
+        }
+
+        const isWeekendNight = dayOfWeek >= 4 && (hour >= 18 || hour <= 3);
+        const alcoholBase = isWeekendNight ? 0.34 : isEveningOrNight ? 0.21 : 0.05;
+        alcoholRelated =
+          ageGroup === 'เด็ก (0-14)'
+            ? false
+            : rand() < alcoholBase * (isHolidayPeakMonth ? 1.28 : 1.0);
+
+        if (vehicleType === 'จักรยานยนต์') {
+          const hr = rand();
+          // Non-helmet cases correlate realistically with night, alcohol, and severe head injuries
+          const severeNonHelmetBias =
+            triageLevel <= 2 || dxPick.name.includes('Head injury') || alcoholRelated;
+          const wornChance = severeNonHelmetBias ? 0.34 : isEveningOrNight ? 0.48 : 0.62;
+          if (hr < wornChance) helmetStatus = 'สวมหมวกกันน็อก';
+          else if (hr < 0.92) helmetStatus = 'ไม่สวมหมวกกันน็อก';
+          else helmetStatus = 'ไม่ระบุ';
+        }
+      }
+
       records.push({
         id: `${monthKey}-${day}-${seq++}`,
         monthKey,
@@ -315,6 +397,11 @@ export function getMonthVisits(monthKey: string): ErVisitRecord[] {
         ageGroup,
         insuranceRight,
         estimatedCostThb,
+        referDestination,
+        isRoadAccident,
+        vehicleType,
+        helmetStatus,
+        alcoholRelated,
       });
     }
   }
@@ -344,6 +431,7 @@ export function createInitialActivePatients(now = new Date()): ErActivePatient[]
       doctorSeenIso: minsAgo(22),
       source: 'hosxp',
       isArchived: false,
+      chronicConditions: ['HT', 'DM', 'CVD'],
     },
     {
       id: 'active_dp_02',
@@ -362,6 +450,7 @@ export function createInitialActivePatients(now = new Date()): ErActivePatient[]
       doctorSeenIso: '',
       source: 'hosxp',
       isArchived: false,
+      chronicConditions: ['HT'],
     },
     {
       id: 'active_dp_03',
@@ -398,6 +487,7 @@ export function createInitialActivePatients(now = new Date()): ErActivePatient[]
       doctorSeenIso: minsAgo(352),
       source: 'hosxp',
       isArchived: false,
+      chronicConditions: ['DM', 'CKD'],
     },
     {
       id: 'active_dp_05',
@@ -416,6 +506,7 @@ export function createInitialActivePatients(now = new Date()): ErActivePatient[]
       doctorSeenIso: minsAgo(228),
       source: 'hosxp',
       isArchived: false,
+      chronicConditions: ['HT'],
     },
     {
       id: 'active_dp_06',
@@ -452,6 +543,7 @@ export function createInitialActivePatients(now = new Date()): ErActivePatient[]
       doctorSeenIso: minsAgo(31),
       source: 'hosxp',
       isArchived: false,
+      chronicConditions: ['COPD_Asthma'],
     },
     {
       id: 'active_dp_08',
@@ -470,6 +562,7 @@ export function createInitialActivePatients(now = new Date()): ErActivePatient[]
       doctorSeenIso: '',
       source: 'hosxp',
       isArchived: false,
+      chronicConditions: ['DM'],
     },
     {
       id: 'active_dp_09',
@@ -488,6 +581,7 @@ export function createInitialActivePatients(now = new Date()): ErActivePatient[]
       doctorSeenIso: minsAgo(24),
       source: 'hosxp',
       isArchived: false,
+      chronicConditions: ['HT'],
     },
     {
       id: 'active_dp_10',

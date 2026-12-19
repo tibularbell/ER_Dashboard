@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -10,6 +11,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
@@ -45,6 +47,8 @@ import {
   Section9And10RankedBars,
   SectionCard,
   SectionInsuranceRights,
+  SectionNurseShiftWorkload,
+  SectionReferDestinations,
 } from './components/ErCharts';
 import { ErDutyRoster } from './components/ErDutyRoster';
 import { ErFloorReplay } from './components/ErFloorReplay';
@@ -52,6 +56,7 @@ import { LivePatientMonitor } from './components/LivePatientMonitor';
 import { MonthlyMeetingReport } from './components/MonthlyMeetingReport';
 import { MultiMonthOverview } from './components/MultiMonthOverview';
 import { SettingsAndDataHub } from './components/SettingsAndDataModal';
+import { SectionTraumaRoadAccident } from './components/TraumaRoadAnalytics';
 import {
   AVAILABLE_MONTHS,
   createInitialActivePatients,
@@ -75,12 +80,21 @@ import {
 } from './firebase';
 import {
   DailyDutyRoster,
+  DailyReferLogEntry,
   DoctorAlertEvent,
   ErActivePatient,
   ErTargetConfig,
   ErVisitRecord,
+  HandoverCategory,
+  HandoverPriority,
+  PatientFlagEntry,
+  PatientSpecialStatusTag,
+  ReferLogStatus,
+  ShiftHandoverNote,
+  ShiftKey,
   UserRole,
 } from './types/er';
+import type { SaveReferLogInput } from './components/DailyReferLogModal';
 import { playErAlertTone } from './utils/audioAlert';
 import {
   computeSummaryMetrics,
@@ -105,12 +119,15 @@ const NAV_SECTIONS: { num: number | string; id: string; label: string }[] = [
   { num: 5, id: 'sec-5', label: 'เวลารอพบแพทย์' },
   { num: 6, id: 'sec-6', label: 'รับไว้ / จำหน่าย / ส่งต่อ' },
   { num: '6ข', id: 'sec-insurance', label: 'สิทธิ์การรักษา & ค่าใช้จ่าย' },
+  { num: '6ค', id: 'sec-refer', label: 'ปลายทางส่งต่อ (Refer Out)' },
   { num: 7, id: 'sec-7', label: 'ผู้ป่วยรายวัน' },
   { num: 8, id: 'sec-8', label: 'ระยะเวลาใน ER' },
   { num: 9, id: 'sec-9', label: 'ประเภทคลินิก' },
   { num: 10, id: 'sec-10', label: 'Top 10 DX' },
+  { num: '10ข', id: 'sec-trauma', label: 'อุบัติเหตุจราจร & หมวกกันน็อก' },
   { num: 11, id: 'sec-11', label: 'Alert & Action' },
   { num: 12, id: 'sec-12', label: 'ความหนาแน่น ER' },
+  { num: '12ข', id: 'sec-nurse-workload', label: 'ภาระงานพยาบาลต่อเวร' },
   { num: 13, id: 'sec-13', label: 'ความแม่นยำการคัดกรอง' },
   { num: 14, id: 'sec-14', label: 'กลับมาซ้ำ 48/72 ชม.' },
   { num: 15, id: 'sec-15', label: 'เทียบ ER Overcrowding' },
@@ -135,6 +152,71 @@ export default function App() {
     Record<string, DailyDutyRoster[]>
   >({});
   const [doctorAlerts, setDoctorAlerts] = useState<DoctorAlertEvent[]>([]);
+  const [cloudHandoverNotes, setCloudHandoverNotes] = useState<ShiftHandoverNote[]>([]);
+  const [localHandoverNotes, setLocalHandoverNotes] = useState<ShiftHandoverNote[]>(() => {
+    try {
+      const raw = localStorage.getItem('donphut_er_handover_notes');
+      if (raw) {
+        const parsed = JSON.parse(raw) as ShiftHandoverNote[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore invalid localStorage payload
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('donphut_er_handover_notes', JSON.stringify(localHandoverNotes));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [localHandoverNotes]);
+
+  const [cloudReferLogs, setCloudReferLogs] = useState<DailyReferLogEntry[]>([]);
+  const [localReferLogs, setLocalReferLogs] = useState<DailyReferLogEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem('donphut_er_refer_logs');
+      if (raw) {
+        const parsed = JSON.parse(raw) as DailyReferLogEntry[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore invalid localStorage payload
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('donphut_er_refer_logs', JSON.stringify(localReferLogs));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [localReferLogs]);
+
+  const [cloudPatientFlags, setCloudPatientFlags] = useState<Record<string, PatientFlagEntry>>({});
+  const [localPatientFlags, setLocalPatientFlags] = useState<Record<string, PatientFlagEntry>>(() => {
+    try {
+      const raw = localStorage.getItem('donphut_er_patient_flags');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, PatientFlagEntry>;
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // Ignore invalid localStorage payload
+    }
+    return {};
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('donphut_er_patient_flags', JSON.stringify(localPatientFlags));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [localPatientFlags]);
 
   const [seedActivePatients] = useState<ErActivePatient[]>(() =>
     createInitialActivePatients(),
@@ -156,6 +238,7 @@ export default function App() {
   const [userRole, setUserRole] = useState<UserRole>('viewer');
   const [authLoading, setAuthLoading] = useState(true);
   const [nowClock, setNowClock] = useState(() => new Date());
+  const [officialPrintNonce, setOfficialPrintNonce] = useState(0);
 
   // Clock tick every 30s for header & auto-alert badge
   useEffect(() => {
@@ -298,6 +381,91 @@ export default function App() {
       },
       () => {
         // Keep local/HOSxP live feed running even if listener restricted
+      },
+    );
+    return () => unsub();
+  }, []);
+
+  // Subscribe to Firestore real-time shift handover notes
+  useEffect(() => {
+    const q = query(
+      collection(db, 'er_handover_notes'),
+      where('hospitalId', '==', 'donphut'),
+      limit(60),
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const rows: ShiftHandoverNote[] = [];
+        snap.forEach((d) => {
+          const data = d.data() as Omit<ShiftHandoverNote, 'id' | 'syncedToCloud'>;
+          rows.push({
+            ...data,
+            id: d.id,
+            syncedToCloud: true,
+          });
+        });
+        setCloudHandoverNotes(rows);
+      },
+      () => {
+        // Keep local handover notes operational if listener restricted
+      },
+    );
+    return () => unsub();
+  }, []);
+
+  // Subscribe to Firestore real-time daily refer logs
+  useEffect(() => {
+    const q = query(
+      collection(db, 'er_refer_logs'),
+      where('hospitalId', '==', 'donphut'),
+      limit(120),
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const rows: DailyReferLogEntry[] = [];
+        snap.forEach((d) => {
+          const data = d.data() as Omit<DailyReferLogEntry, 'id' | 'syncedToCloud'>;
+          rows.push({
+            ...data,
+            id: d.id,
+            syncedToCloud: true,
+          });
+        });
+        setCloudReferLogs(rows);
+      },
+      () => {
+        // Keep local refer logs operational if listener restricted
+      },
+    );
+    return () => unsub();
+  }, []);
+
+  // Subscribe to Firestore real-time patient pins & special status tags
+  useEffect(() => {
+    const q = query(
+      collection(db, 'er_patient_flags'),
+      where('hospitalId', '==', 'donphut'),
+      limit(150),
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const next: Record<string, PatientFlagEntry> = {};
+        snap.forEach((d) => {
+          const data = d.data() as Omit<PatientFlagEntry, 'syncedToCloud'>;
+          next[d.id] = {
+            ...data,
+            patientId: d.id,
+            statusTags: Array.isArray(data.statusTags) ? data.statusTags : [],
+            syncedToCloud: true,
+          };
+        });
+        setCloudPatientFlags(next);
+      },
+      () => {
+        // Keep local patient flags working if listener restricted
       },
     );
     return () => unsub();
@@ -548,6 +716,246 @@ export default function App() {
     }
   };
 
+  const mergedHandoverNotes = useMemo(() => {
+    const byId = new Map<string, ShiftHandoverNote>();
+    for (const n of localHandoverNotes) byId.set(n.id, n);
+    for (const n of cloudHandoverNotes) byId.set(n.id, n);
+    return Array.from(byId.values()).sort((a, b) =>
+      b.createdAtIso.localeCompare(a.createdAtIso),
+    );
+  }, [localHandoverNotes, cloudHandoverNotes]);
+
+  const handleSaveHandoverNote = async (params: {
+    shiftKey: ShiftKey;
+    priority: HandoverPriority;
+    category: HandoverCategory;
+    patientQueueCode: string;
+    message: string;
+    authorName: string;
+    authorRole: 'แพทย์' | 'พยาบาล' | 'จนท.ER';
+  }) => {
+    const now = new Date();
+    const noteId = `ho_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const shiftDate = now.toISOString().slice(0, 10);
+    const createdAtIso = now.toISOString();
+
+    const noteObj: ShiftHandoverNote = {
+      id: noteId,
+      hospitalId: 'donphut',
+      shiftKey: params.shiftKey,
+      shiftDate,
+      priority: params.priority,
+      category: params.category,
+      patientQueueCode: params.patientQueueCode.trim().slice(0, 32),
+      message: params.message.trim().slice(0, 500),
+      authorName: params.authorName.trim().slice(0, 100),
+      authorRole: params.authorRole,
+      acknowledged: false,
+      acknowledgedBy: '',
+      createdAtIso,
+      syncedToCloud: false,
+    };
+
+    if (isStaff && user) {
+      try {
+        await setDoc(doc(db, 'er_handover_notes', noteId), {
+          hospitalId: noteObj.hospitalId,
+          shiftKey: noteObj.shiftKey,
+          shiftDate: noteObj.shiftDate,
+          priority: noteObj.priority,
+          category: noteObj.category,
+          patientQueueCode: noteObj.patientQueueCode,
+          message: noteObj.message,
+          authorName: noteObj.authorName,
+          authorRole: noteObj.authorRole,
+          acknowledged: false,
+          acknowledgedBy: '',
+          createdAtIso: noteObj.createdAtIso,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch {
+        // Save locally below if cloud write fails (e.g., rules not yet deployed)
+      }
+    }
+
+    setLocalHandoverNotes((prev) => [noteObj, ...prev].slice(0, 60));
+  };
+
+  const handleAcknowledgeHandoverNote = (noteId: string) => {
+    const ackBy = (user?.displayName || user?.email || 'ทีมรับเวร ER').slice(0, 100);
+    const isCloud = cloudHandoverNotes.some((n) => n.id === noteId);
+    if (isCloud && isStaff && user) {
+      void updateDoc(doc(db, 'er_handover_notes', noteId), {
+        acknowledged: true,
+        acknowledgedBy: ackBy,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {
+        // Ignore transient write errors
+      });
+      return;
+    }
+    setLocalHandoverNotes((prev) =>
+      prev.map((n) =>
+        n.id === noteId ? { ...n, acknowledged: true, acknowledgedBy: ackBy } : n,
+      ),
+    );
+  };
+
+  const handleDeleteHandoverNote = (noteId: string) => {
+    const isCloud = cloudHandoverNotes.some((n) => n.id === noteId);
+    if (isCloud && isAdmin) {
+      void deleteDoc(doc(db, 'er_handover_notes', noteId)).catch(() => {
+        // Ignore transient delete errors
+      });
+    }
+    setLocalHandoverNotes((prev) => prev.filter((n) => n.id !== noteId));
+  };
+
+  const mergedReferLogs = useMemo(() => {
+    const map = new Map<string, DailyReferLogEntry>();
+    for (const log of localReferLogs) {
+      map.set(log.id, log);
+    }
+    for (const log of cloudReferLogs) {
+      map.set(log.id, log);
+    }
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.referDate !== b.referDate) return b.referDate.localeCompare(a.referDate);
+      if (a.referTime !== b.referTime) return b.referTime.localeCompare(a.referTime);
+      return b.createdAtIso.localeCompare(a.createdAtIso);
+    });
+  }, [localReferLogs, cloudReferLogs]);
+
+  const handleSaveReferLog = async (params: SaveReferLogInput) => {
+    const now = new Date();
+    const logId = `ref_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const createdAtIso = now.toISOString();
+
+    const logObj: DailyReferLogEntry = {
+      id: logId,
+      hospitalId: 'donphut',
+      referDate: params.referDate,
+      referTime: params.referTime,
+      patientQueueCode: params.patientQueueCode,
+      patientLabel: params.patientLabel,
+      triageLevel: params.triageLevel,
+      destinationHospital: params.destinationHospital,
+      diagnosisOrReason: params.diagnosisOrReason,
+      transportType: params.transportType,
+      status: params.status,
+      authorName: params.authorName,
+      notes: params.notes,
+      createdAtIso,
+      syncedToCloud: false,
+    };
+
+    if (isStaff && user) {
+      try {
+        await setDoc(doc(db, 'er_refer_logs', logId), {
+          hospitalId: logObj.hospitalId,
+          referDate: logObj.referDate,
+          referTime: logObj.referTime,
+          patientQueueCode: logObj.patientQueueCode,
+          patientLabel: logObj.patientLabel,
+          triageLevel: logObj.triageLevel,
+          destinationHospital: logObj.destinationHospital,
+          diagnosisOrReason: logObj.diagnosisOrReason,
+          transportType: logObj.transportType,
+          status: logObj.status,
+          authorName: logObj.authorName,
+          notes: logObj.notes,
+          createdAtIso: logObj.createdAtIso,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch {
+        // Fall back to local storage if cloud write fails
+      }
+    }
+
+    setLocalReferLogs((prev) => [logObj, ...prev].slice(0, 120));
+  };
+
+  const handleUpdateReferLogStatus = (logId: string, status: ReferLogStatus) => {
+    const isCloud = cloudReferLogs.some((l) => l.id === logId);
+    if (isCloud && isStaff && user) {
+      void updateDoc(doc(db, 'er_refer_logs', logId), {
+        status,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {
+        // Ignore transient write errors
+      });
+      return;
+    }
+    setLocalReferLogs((prev) =>
+      prev.map((l) => (l.id === logId ? { ...l, status } : l)),
+    );
+  };
+
+  const handleDeleteReferLog = (logId: string) => {
+    const isCloud = cloudReferLogs.some((l) => l.id === logId);
+    if (isCloud && isAdmin) {
+      void deleteDoc(doc(db, 'er_refer_logs', logId)).catch(() => {
+        // Ignore transient delete errors
+      });
+    }
+    setLocalReferLogs((prev) => prev.filter((l) => l.id !== logId));
+  };
+
+  const mergedPatientFlags = useMemo(() => {
+    return {
+      ...localPatientFlags,
+      ...cloudPatientFlags,
+    };
+  }, [localPatientFlags, cloudPatientFlags]);
+
+  const persistPatientFlag = (patientId: string, nextPinned: boolean, nextTags: PatientSpecialStatusTag[]) => {
+    const nowIso = new Date().toISOString();
+    const updatedBy = (user?.displayName || user?.email || 'ทีมพยาบาล ER').slice(0, 100);
+    const safeTags = Array.from(new Set(nextTags)).slice(0, 6);
+    const entry: PatientFlagEntry = {
+      patientId,
+      hospitalId: 'donphut',
+      pinned: nextPinned,
+      statusTags: safeTags,
+      updatedBy,
+      updatedAtIso: nowIso,
+      syncedToCloud: false,
+    };
+
+    if (isStaff && user && /^[a-zA-Z0-9_-]{1,128}$/.test(patientId)) {
+      void setDoc(doc(db, 'er_patient_flags', patientId), {
+        patientId: entry.patientId,
+        hospitalId: entry.hospitalId,
+        pinned: entry.pinned,
+        statusTags: entry.statusTags,
+        updatedBy: entry.updatedBy,
+        updatedAtIso: entry.updatedAtIso,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {
+        setLocalPatientFlags((prev) => ({ ...prev, [patientId]: entry }));
+      });
+      return;
+    }
+
+    setLocalPatientFlags((prev) => ({ ...prev, [patientId]: entry }));
+  };
+
+  const handleTogglePatientPin = (patientId: string) => {
+    const existing = mergedPatientFlags[patientId];
+    persistPatientFlag(patientId, !(existing?.pinned ?? false), existing?.statusTags ?? []);
+  };
+
+  const handleTogglePatientStatusTag = (patientId: string, tag: PatientSpecialStatusTag) => {
+    const existing = mergedPatientFlags[patientId];
+    const currentTags = existing?.statusTags ?? [];
+    const nextTags = currentTags.includes(tag)
+      ? currentTags.filter((t) => t !== tag)
+      : [...currentTags, tag];
+    persistPatientFlag(patientId, existing?.pinned ?? false, nextTags);
+  };
+
   const handleSendDoctorAlert = (params: {
     doctorName: string;
     shiftLabel: string;
@@ -612,11 +1020,7 @@ export default function App() {
   const handleQuickPrintOfficialReport = () => {
     setView('report');
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-    requestAnimationFrame(() => {
-      setTimeout(() => {
-        window.print();
-      }, 180);
-    });
+    setOfficialPrintNonce((n) => n + 1);
   };
 
   return (
@@ -803,6 +1207,18 @@ export default function App() {
           >
             <FileText className="w-4 h-4 shrink-0" />
             {!sidebarCollapsed && <span className="truncate">รายงานประชุมรายเดือน</span>}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleQuickPrintOfficialReport}
+            title="พิมพ์รายงานราชการ 16 หมวด PDF เสนอ สสจ. และประชุมประจำเดือน รพ.ดอนพุด"
+            className="w-full px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer bg-blue-700/90 hover:bg-blue-600 text-white"
+          >
+            <Printer className="w-4 h-4 shrink-0" />
+            {!sidebarCollapsed && (
+              <span className="truncate">พิมพ์ PDF ราชการ (16 หมวด)</span>
+            )}
           </button>
 
           <button
@@ -1103,6 +1519,22 @@ export default function App() {
               unackDoctorAlertCount={unackDoctorAlertCount}
               onAlertOnCallDoctor={handleQuickAlertOnCallDoctor}
               onOpenRoster={() => setView('roster')}
+              handoverNotes={mergedHandoverNotes}
+              canAcknowledgeHandover={isStaff}
+              canDeleteHandover={isAdmin}
+              defaultHandoverAuthor={user?.displayName || currentShiftDoctor.doctorName}
+              onSaveHandoverNote={handleSaveHandoverNote}
+              onAcknowledgeHandoverNote={handleAcknowledgeHandoverNote}
+              onDeleteHandoverNote={handleDeleteHandoverNote}
+              referLogs={mergedReferLogs}
+              canUpdateReferLog={isStaff}
+              canDeleteReferLog={isAdmin}
+              onSaveReferLog={handleSaveReferLog}
+              onUpdateReferLogStatus={handleUpdateReferLogStatus}
+              onDeleteReferLog={handleDeleteReferLog}
+              patientFlags={mergedPatientFlags}
+              onTogglePatientPin={handleTogglePatientPin}
+              onTogglePatientStatusTag={handleTogglePatientStatusTag}
             />
           )}
 
@@ -1158,7 +1590,10 @@ export default function App() {
                 </div>
                 <div className="xl:col-span-2">
                   <SectionCard id="sec-6" number={6} title="รับไว้ / จำหน่าย / ส่งต่อ">
-                    <Section6Dispositions summary={currentSummary} />
+                    <Section6Dispositions
+                      summary={currentSummary}
+                      onJumpRefer={() => jumpToSection('sec-refer', '6ค')}
+                    />
                   </SectionCard>
                 </div>
               </div>
@@ -1212,6 +1647,16 @@ export default function App() {
                 <SectionInsuranceRights summary={currentSummary} />
               </SectionCard>
 
+              {/* Row 3.6: Refer Out Destination Hospitals Pie Chart */}
+              <SectionCard
+                id="sec-refer"
+                number="6ค"
+                title="สัดส่วนโรงพยาบาลปลายทางที่มีการส่งต่อ (Refer Out)"
+                subtitle={`${currentSummary.thaiMonthShort}${selectedDay ? ` · วันที่ ${selectedDay}` : ''} · ส่งต่อรวม ${currentSummary.totalReferOutCount.toLocaleString()} ราย (${currentSummary.referRatePct}% ของผู้ป่วย ER)`}
+              >
+                <SectionReferDestinations summary={currentSummary} />
+              </SectionCard>
+
               {/* Row 4 (Reference Screenshot Signature 3-Column Row): Sec 9 + Sec 10 + Sec 11 */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 <SectionCard id="sec-9" number={9} title="ผู้ป่วยตามประเภทคลินิก">
@@ -1241,6 +1686,16 @@ export default function App() {
                 </SectionCard>
               </div>
 
+              {/* Row 4.5: Sec 10ข Trauma & Road Accident Analytics */}
+              <SectionCard
+                id="sec-trauma"
+                number="10ข"
+                title="วิเคราะห์อุบัติเหตุจราจร ยานพาหนะ และหมวกกันน็อก (Trauma & Road Accident Analytics)"
+                subtitle={`${currentSummary.thaiMonthShort}${selectedDay ? ` · วันที่ ${selectedDay}` : ''} · อุบัติเหตุจราจร ${currentSummary.traumaAnalytics.totalTrafficCases.toLocaleString()} ราย (${currentSummary.traumaAnalytics.pctOfAllVisits}% ของผู้ป่วย ER)`}
+              >
+                <SectionTraumaRoadAccident summary={currentSummary} />
+              </SectionCard>
+
               {/* Row 5: Sec 12 Heatmap */}
               <SectionCard
                 id="sec-12"
@@ -1249,6 +1704,22 @@ export default function App() {
                 subtitle="เฉลี่ยผู้ป่วยต่อชั่วโมง แยกวันในสัปดาห์ ทั้งเดือน (ใช้วางแผนอัตรากำลัง)"
               >
                 <Section12Heatmap summary={currentSummary} />
+              </SectionCard>
+
+              {/* Row 5.5: Sec 12ข Nurse Triage & Shift Workload Bar Chart */}
+              <SectionCard
+                id="sec-nurse-workload"
+                number="12ข"
+                title="ภาระงานพยาบาลและเปรียบเทียบเวรเช้า · บ่าย · ดึก (Workload Distribution)"
+                subtitle={`${currentSummary.thaiMonthShort}${selectedDay ? ` · วันที่ ${selectedDay}` : ''} · วิเคราะห์ชั่วโมงเร่งด่วนและวางแผนอัตรากำลังพยาบาล ER`}
+              >
+                <SectionNurseShiftWorkload
+                  summary={currentSummary}
+                  monthVisits={selectedMonthVisits}
+                  rosters={activeMonthRoster}
+                  selectedDay={selectedDay}
+                  onOpenRoster={() => setView('roster')}
+                />
               </SectionCard>
 
               {/* Row 6: Sec 13, 14, 15 */}
@@ -1294,6 +1765,8 @@ export default function App() {
               monthKey={selectedMonth}
               summary={currentSummary}
               rosters={activeMonthRoster}
+              monthVisits={selectedMonthVisits}
+              selectedDay={selectedDay}
               onChangeRosters={handleChangeMonthRoster}
               onSaveRosterToCloud={handleSaveRosterToCloud}
               canPersistCloud={isStaff}
@@ -1324,6 +1797,8 @@ export default function App() {
               targets={targets}
               selectedDay={selectedDay}
               activePatientsCount={mergedActivePatients.length}
+              autoPrintNonce={officialPrintNonce}
+              onConsumeAutoPrint={() => setOfficialPrintNonce(0)}
             />
           )}
 

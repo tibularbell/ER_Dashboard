@@ -249,6 +249,130 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["hospitalId", "monthKey", "scheduleJson", "updatedBy", "updatedAt"]
+    },
+    "ErHandoverNote": {
+      "title": "ErHandoverNote",
+      "description": "Shift handover notes and urgent orders shared across ER doctors and nurses per shift.",
+      "type": "object",
+      "properties": {
+        "hospitalId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 40 },
+        "shiftKey": { "type": "string", "enum": ["morning", "afternoon", "night"] },
+        "shiftDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 12 },
+        "priority": { "type": "string", "enum": ["urgent", "high", "normal"] },
+        "category": { "type": "string", "enum": ["คำสั่งแพทย์", "ติดตามอาการ", "รอผลตรวจ/ส่งต่อ", "ส่งเวรทั่วไป"] },
+        "patientQueueCode": { "type": "string", "maxLength": 32 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorRole": { "type": "string", "enum": ["แพทย์", "พยาบาล", "จนท.ER"] },
+        "acknowledged": { "type": "boolean" },
+        "acknowledgedBy": { "type": "string", "maxLength": 100 },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hospitalId",
+        "shiftKey",
+        "shiftDate",
+        "priority",
+        "category",
+        "patientQueueCode",
+        "message",
+        "authorName",
+        "authorRole",
+        "acknowledged",
+        "acknowledgedBy",
+        "createdAtIso",
+        "updatedAt"
+      ]
+    },
+    "ErReferLog": {
+      "title": "ErReferLog",
+      "description": "Daily de-identified patient referral history log to receiving hospitals.",
+      "type": "object",
+      "properties": {
+        "hospitalId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 40 },
+        "referDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 12 },
+        "referTime": { "type": "string", "pattern": "^[0-9]{2}:[0-9]{2}$", "maxLength": 8 },
+        "patientQueueCode": { "type": "string", "maxLength": 32 },
+        "patientLabel": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "triageLevel": { "type": "number" },
+        "destinationHospital": {
+          "type": "string",
+          "enum": [
+            "รพ.สระบุรี",
+            "รพ.พระพุทธบาท",
+            "รพ.พระนารายณ์มหาราช",
+            "รพ.พระนครศรีอยุธยา",
+            "รพ.ม.ธรรมศาสตร์/ศูนย์เฉพาะทาง",
+            "รพ.เอกชน / ขอกลับภูมิลำเนา"
+          ]
+        },
+        "diagnosisOrReason": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "transportType": {
+          "type": "string",
+          "enum": [
+            "รถ EMS รพ.ดอนพุด",
+            "รถ Refer โรงพยาบาลแม่ข่าย",
+            "ญาติ/รถส่วนตัว",
+            "ประสาน 1669"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "กำลังประสานปลายทาง",
+            "ส่งตัวออกเดินทางแล้ว",
+            "ปลายทางรับผู้ป่วยแล้ว",
+            "ยกเลิก/รักษาต่อที่ ER"
+          ]
+        },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hospitalId",
+        "referDate",
+        "referTime",
+        "patientQueueCode",
+        "patientLabel",
+        "triageLevel",
+        "destinationHospital",
+        "diagnosisOrReason",
+        "transportType",
+        "status",
+        "authorName",
+        "notes",
+        "createdAtIso",
+        "updatedAt"
+      ]
+    },
+    "ErPatientFlag": {
+      "title": "ErPatientFlag",
+      "description": "Pinned state and special care-step status tags (e.g. lab pending, x-ray pending, admit prep) for live ER patients.",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hospitalId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 40 },
+        "pinned": { "type": "boolean" },
+        "statusTags": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "updatedAtIso": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "patientId",
+        "hospitalId",
+        "pinned",
+        "statusTags",
+        "updatedBy",
+        "updatedAtIso",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -275,6 +399,18 @@
     "/er_rosters/{rosterId}": {
       "schema": { "$ref": "#/entities/ErDutyRoster" },
       "description": "Monthly ER doctor and nurse duty rosters."
+    },
+    "/er_handover_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/ErHandoverNote" },
+      "description": "Shift handover notes and urgent physician/nurse orders."
+    },
+    "/er_refer_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ErReferLog" },
+      "description": "Daily de-identified referral out log to receiving hospitals."
+    },
+    "/er_patient_flags/{patientId}": {
+      "schema": { "$ref": "#/entities/ErPatientFlag" },
+      "description": "Real-time pin state and special care-step status tags per active ER patient."
     }
   }
 }

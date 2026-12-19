@@ -8,9 +8,13 @@ import {
   InsuranceBreakdownItem,
   InsuranceRightType,
   MonthlySummaryMetrics,
+  ReferDestinationHospital,
+  ReferDestinationItem,
   ReplayPatientSnapshot,
   TriageLevel,
 } from '../types/er';
+import { computeNurseShiftWorkload } from './nurseWorkload';
+import { computeTraumaRoadAccidentSummary } from './traumaAnalytics';
 
 const INSURANCE_ORDER: { name: InsuranceRightType; shortLabel: string }[] = [
   { name: 'สิทธิบัตรทอง (UC)', shortLabel: 'บัตรทอง (UC)' },
@@ -18,6 +22,15 @@ const INSURANCE_ORDER: { name: InsuranceRightType; shortLabel: string }[] = [
   { name: 'ข้าราชการ / อปท.', shortLabel: 'ข้าราชการ' },
   { name: 'พรบ. / กองทุนทดแทน', shortLabel: 'พรบ. / กท.' },
   { name: 'ชำระเงินเอง / อื่นๆ', shortLabel: 'ชำระเงินเอง' },
+];
+
+const REFER_DESTINATIONS: { name: ReferDestinationHospital; shortLabel: string }[] = [
+  { name: 'รพ.สระบุรี', shortLabel: 'รพ.สระบุรี' },
+  { name: 'รพ.พระพุทธบาท', shortLabel: 'รพ.พระพุทธบาท' },
+  { name: 'รพ.พระนารายณ์มหาราช', shortLabel: 'รพ.พระนารายณ์ฯ' },
+  { name: 'รพ.พระนครศรีอยุธยา', shortLabel: 'รพ.อยุธยา' },
+  { name: 'รพ.ม.ธรรมศาสตร์/ศูนย์เฉพาะทาง', shortLabel: 'รพ.มธ./ศูนย์' },
+  { name: 'รพ.เอกชน / ขอกลับภูมิลำเนา', shortLabel: 'เอกชน/ภูมิลำเนา' },
 ];
 
 const FALLBACK_COST_BY_TRIAGE: Record<TriageLevel, number> = {
@@ -118,6 +131,15 @@ export function computeSummaryMetrics(
   }
   let totalEstimatedCostThb = 0;
 
+  const referMap = new Map<
+    ReferDestinationHospital,
+    { count: number; t12: number; losSum: number; dxCounts: Map<string, number> }
+  >();
+  for (const dest of REFER_DESTINATIONS) {
+    referMap.set(dest.name, { count: 0, t12: 0, losSum: 0, dxCounts: new Map() });
+  }
+  let totalReferOutCount = 0;
+
   for (const v of visits) {
     triageCounts[v.triageLevel] += 1;
     waitSums[v.triageLevel] += v.doctorWaitMin;
@@ -166,6 +188,19 @@ export function computeSummaryMetrics(
     insuranceCountMap.set(right, (insuranceCountMap.get(right) || 0) + 1);
     insuranceCostMap.set(right, (insuranceCostMap.get(right) || 0) + cost);
     totalEstimatedCostThb += cost;
+
+    if (v.disposition === 'ส่งต่อ รพ.สระบุรี/ศูนย์') {
+      totalReferOutCount += 1;
+      const destKey: ReferDestinationHospital = v.referDestination ?? 'รพ.สระบุรี';
+      const entry = referMap.get(destKey);
+      if (entry) {
+        entry.count += 1;
+        if (v.triageLevel <= 2) entry.t12 += 1;
+        entry.losSum += v.losMin;
+        const shortDx = v.diagnosis.split(' (')[0];
+        entry.dxCounts.set(shortDx, (entry.dxCounts.get(shortDx) || 0) + 1);
+      }
+    }
   }
 
   const avgWaitByTriage: Record<TriageLevel, number> = {
@@ -220,6 +255,34 @@ export function computeSummaryMetrics(
 
   const avgCostPerVisitThb =
     totalVisits > 0 ? Math.round(totalEstimatedCostThb / totalVisits) : 0;
+
+  const referDestinations: ReferDestinationItem[] = REFER_DESTINATIONS.map((dest) => {
+    const entry = referMap.get(dest.name);
+    const count = entry?.count ?? 0;
+    let topDiagnosis = '-';
+    if (entry && entry.dxCounts.size > 0) {
+      topDiagnosis = Array.from(entry.dxCounts.entries()).sort((a, b) => b[1] - a[1])[0][0];
+    }
+    return {
+      name: dest.name,
+      shortLabel: dest.shortLabel,
+      count,
+      pct: pct(count, totalReferOutCount),
+      triage12Count: entry?.t12 ?? 0,
+      avgLosMin: count > 0 ? Math.round((entry?.losSum ?? 0) / count) : 0,
+      topDiagnosis,
+    };
+  })
+    .filter((d) => d.count > 0)
+    .sort((a, b) => b.count - a.count);
+
+  const nurseShiftWorkload = computeNurseShiftWorkload(
+    visits,
+    desc.daysInMonth,
+    selectedDay,
+  );
+
+  const traumaAnalytics = computeTraumaRoadAccidentSummary(visits);
 
   // Peak 4-hour window (e.g. 09:00-13:00)
   let bestStart = 9;
@@ -414,6 +477,10 @@ export function computeSummaryMetrics(
     insuranceBreakdown,
     totalEstimatedCostThb: Math.round(totalEstimatedCostThb),
     avgCostPerVisitThb,
+    referDestinations,
+    totalReferOutCount,
+    nurseShiftWorkload,
+    traumaAnalytics,
     alerts,
   };
 }

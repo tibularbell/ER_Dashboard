@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, FileSpreadsheet, Printer } from 'lucide-react';
 import { ErTargetConfig, ErVisitRecord, MonthlySummaryMetrics } from '../types/er';
 import { exportMonthlyReportCsv } from '../utils/csvHelper';
@@ -10,6 +10,8 @@ interface MonthlyMeetingReportProps {
   targets: ErTargetConfig;
   selectedDay: number | null;
   activePatientsCount?: number;
+  autoPrintNonce?: number;
+  onConsumeAutoPrint?: () => void;
 }
 
 export function MonthlyMeetingReport({
@@ -18,8 +20,29 @@ export function MonthlyMeetingReport({
   targets,
   selectedDay,
   activePatientsCount = 0,
+  autoPrintNonce = 0,
+  onConsumeAutoPrint,
 }: MonthlyMeetingReportProps) {
   const [reportFormat, setReportFormat] = useState<'official16' | 'compact'>('official16');
+  const lastHandledNonceRef = useRef(0);
+
+  useEffect(() => {
+    if (autoPrintNonce > 0 && autoPrintNonce !== lastHandledNonceRef.current) {
+      lastHandledNonceRef.current = autoPrintNonce;
+      setReportFormat('official16');
+      let innerRaf = 0;
+      const outerRaf = requestAnimationFrame(() => {
+        innerRaf = requestAnimationFrame(() => {
+          onConsumeAutoPrint?.();
+          window.print();
+        });
+      });
+      return () => {
+        cancelAnimationFrame(outerRaf);
+        if (innerRaf) cancelAnimationFrame(innerRaf);
+      };
+    }
+  }, [autoPrintNonce, onConsumeAutoPrint]);
 
   const periodTitle = selectedDay
     ? `วันที่ ${selectedDay} ${summary.thaiMonthLabel}`
@@ -257,7 +280,7 @@ export function MonthlyMeetingReport({
             className="min-h-[44px] px-4 py-2 rounded-lg bg-[#0F294A] text-white text-xs font-medium hover:bg-slate-800 flex items-center gap-2 whitespace-nowrap cursor-pointer"
           >
             <Printer className="w-4 h-4" />
-            สั่งพิมพ์ / บันทึกเป็น PDF
+            พิมพ์ / บันทึกเป็น PDF ({reportFormat === 'official16' ? '16 หมวด' : 'ฉบับย่อ'})
           </button>
         </div>
       </div>
@@ -544,10 +567,191 @@ export function MonthlyMeetingReport({
           </section>
         )}
 
+        {reportFormat === 'official16' && (
+          <section className="print-break-inside-avoid">
+            <h2 className="text-sm font-bold text-[#0F294A] mb-2">
+              6. สัดส่วนโรงพยาบาลปลายทางที่มีการส่งต่อ (Refer Out)
+            </h2>
+            {summary.referDestinations.length === 0 ? (
+              <p className="text-xs text-slate-600">ไม่มีรายการส่งต่อผู้ป่วยในช่วงเวลาที่เลือก</p>
+            ) : (
+              <table className="w-full text-[11px] border border-slate-300 border-collapse">
+                <thead className="bg-slate-100 text-slate-700">
+                  <tr>
+                    <th className="border border-slate-300 py-1.5 px-2.5 text-left">โรงพยาบาลปลายทาง</th>
+                    <th className="border border-slate-300 py-1.5 px-2.5 text-right">จำนวน (ราย)</th>
+                    <th className="border border-slate-300 py-1.5 px-2.5 text-right">สัดส่วน</th>
+                    <th className="border border-slate-300 py-1.5 px-2.5 text-right">เคส T1–T2</th>
+                    <th className="border border-slate-300 py-1.5 px-2.5 text-right">รอส่งต่อเฉลี่ย</th>
+                    <th className="border border-slate-300 py-1.5 px-2.5 text-left">โรค/สาเหตุหลัก</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {summary.referDestinations.map((dest) => (
+                    <tr key={dest.name}>
+                      <td className="border border-slate-300 py-1 px-2.5 font-medium text-slate-800">
+                        {dest.name}
+                      </td>
+                      <td className="border border-slate-300 py-1 px-2.5 text-right font-mono-tabular">
+                        {dest.count.toLocaleString()}
+                      </td>
+                      <td className="border border-slate-300 py-1 px-2.5 text-right font-mono-tabular">
+                        {dest.pct.toFixed(1)}%
+                      </td>
+                      <td className="border border-slate-300 py-1 px-2.5 text-right font-mono-tabular">
+                        {dest.triage12Count.toLocaleString()}
+                      </td>
+                      <td className="border border-slate-300 py-1 px-2.5 text-right font-mono-tabular">
+                        {dest.avgLosMin} นาที
+                      </td>
+                      <td className="border border-slate-300 py-1 px-2.5 text-slate-700">
+                        {dest.topDiagnosis}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="bg-slate-50 font-bold">
+                    <td className="border border-slate-300 py-1.5 px-2.5">รวมส่งต่อทั้งหมด</td>
+                    <td className="border border-slate-300 py-1.5 px-2.5 text-right font-mono-tabular">
+                      {summary.totalReferOutCount.toLocaleString()}
+                    </td>
+                    <td className="border border-slate-300 py-1.5 px-2.5 text-right font-mono-tabular">
+                      100.0%
+                    </td>
+                    <td className="border border-slate-300 py-1.5 px-2.5 text-right font-mono-tabular">
+                      {summary.referDestinations
+                        .reduce((sum, d) => sum + d.triage12Count, 0)
+                        .toLocaleString()}
+                    </td>
+                    <td className="border border-slate-300 py-1.5 px-2.5 text-right font-mono-tabular">
+                      -
+                    </td>
+                    <td className="border border-slate-300 py-1.5 px-2.5">-</td>
+                  </tr>
+                </tbody>
+              </table>
+            )}
+          </section>
+        )}
+
+        {reportFormat === 'official16' && (
+          <section className="print-break-inside-avoid">
+            <h2 className="text-sm font-bold text-[#0F294A] mb-2">
+              7. สรุปภาระงานพยาบาลคัดกรอง (Triage) และดูแลต่อเวร
+            </h2>
+            <table className="w-full text-[11px] border border-slate-300 border-collapse">
+              <thead className="bg-slate-100 text-slate-700">
+                <tr>
+                  <th className="border border-slate-300 py-1.5 px-2.5 text-left">ผลัดเวร</th>
+                  <th className="border border-slate-300 py-1.5 px-2.5 text-right">ผู้ป่วยรวม</th>
+                  <th className="border border-slate-300 py-1.5 px-2.5 text-right">สัดส่วน</th>
+                  <th className="border border-slate-300 py-1.5 px-2.5 text-right">T1–T2</th>
+                  <th className="border border-slate-300 py-1.5 px-2.5 text-right">พยาบาล/เวร</th>
+                  <th className="border border-slate-300 py-1.5 px-2.5 text-right">ผู้ป่วย/RN/เวร</th>
+                  <th className="border border-slate-300 py-1.5 px-2.5 text-center">สถานะกำลังคน</th>
+                </tr>
+              </thead>
+              <tbody>
+                {summary.nurseShiftWorkload.map((sw) => (
+                  <tr key={sw.shiftKey}>
+                    <td className="border border-slate-300 py-1 px-2.5 font-medium text-slate-800">
+                      {sw.label} ({sw.timeRange})
+                    </td>
+                    <td className="border border-slate-300 py-1 px-2.5 text-right font-mono-tabular">
+                      {sw.totalPatients.toLocaleString()}
+                    </td>
+                    <td className="border border-slate-300 py-1 px-2.5 text-right font-mono-tabular">
+                      {sw.pct.toFixed(1)}%
+                    </td>
+                    <td className="border border-slate-300 py-1 px-2.5 text-right font-mono-tabular">
+                      {sw.highAcuityCount.toLocaleString()}
+                    </td>
+                    <td className="border border-slate-300 py-1 px-2.5 text-right font-mono-tabular">
+                      {sw.avgNursesOnDuty}
+                    </td>
+                    <td className="border border-slate-300 py-1 px-2.5 text-right font-mono-tabular font-semibold">
+                      {sw.patientsPerNursePerShift}
+                    </td>
+                    <td className="border border-slate-300 py-1 px-2.5 text-center">
+                      {sw.staffingStatus}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+
+        {reportFormat === 'official16' && (
+          <section className="print-break-inside-avoid">
+            <h2 className="text-sm font-bold text-[#0F294A] mb-2">
+              8. สรุปอุบัติเหตุจราจร ยานพาหนะ และอัตราการสวมหมวกกันน็อก (Trauma & Road Accident)
+            </h2>
+            <div className="mb-2 text-[11px] text-slate-700">
+              ผู้ป่วยอุบัติเหตุจราจรรวม{' '}
+              <strong className="font-mono-tabular">
+                {summary.traumaAnalytics.totalTrafficCases.toLocaleString()} ราย
+              </strong>{' '}
+              ({summary.traumaAnalytics.pctOfAllVisits}% ของผู้ป่วย ER) · อัตราสวมหมวกกันน็อกรถ จยย.{' '}
+              <strong className="font-mono-tabular">
+                {summary.traumaAnalytics.helmetKnownTotal > 0
+                  ? `${summary.traumaAnalytics.helmetCompliancePct}%`
+                  : '-'}
+              </strong>{' '}
+              (สวม {summary.traumaAnalytics.helmetWornCount} / ไม่สวม{' '}
+              {summary.traumaAnalytics.noHelmetCount} / ไม่ระบุ{' '}
+              {summary.traumaAnalytics.helmetUnknownCount}) · เกี่ยวข้องแอลกอฮอล์{' '}
+              <strong className="font-mono-tabular">
+                {summary.traumaAnalytics.alcoholPct}%
+              </strong>{' '}
+              · ช่วงพีค {summary.traumaAnalytics.peakHourLabel}
+            </div>
+            {summary.traumaAnalytics.vehicleBreakdown.length === 0 ? (
+              <p className="text-xs text-slate-600">ไม่พบรายการอุบัติเหตุจราจรในช่วงเวลาที่เลือก</p>
+            ) : (
+              <table className="w-full text-[11px] border border-slate-300 border-collapse">
+                <thead className="bg-slate-100 text-slate-700">
+                  <tr>
+                    <th className="border border-slate-300 py-1.5 px-2.5 text-left">ประเภทยานพาหนะ</th>
+                    <th className="border border-slate-300 py-1.5 px-2.5 text-right">จำนวน (ราย)</th>
+                    <th className="border border-slate-300 py-1.5 px-2.5 text-right">สัดส่วน</th>
+                    <th className="border border-slate-300 py-1.5 px-2.5 text-right">เคส T1–T2</th>
+                    <th className="border border-slate-300 py-1.5 px-2.5 text-right">บาดเจ็บศีรษะ</th>
+                    <th className="border border-slate-300 py-1.5 px-2.5 text-right">ส่งต่อ Refer</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {summary.traumaAnalytics.vehicleBreakdown.map((v) => (
+                    <tr key={v.vehicleType}>
+                      <td className="border border-slate-300 py-1 px-2.5 font-medium text-slate-800">
+                        {v.vehicleType}
+                      </td>
+                      <td className="border border-slate-300 py-1 px-2.5 text-right font-mono-tabular">
+                        {v.count.toLocaleString()}
+                      </td>
+                      <td className="border border-slate-300 py-1 px-2.5 text-right font-mono-tabular">
+                        {v.pct.toFixed(1)}%
+                      </td>
+                      <td className="border border-slate-300 py-1 px-2.5 text-right font-mono-tabular">
+                        {v.triage12Count.toLocaleString()}
+                      </td>
+                      <td className="border border-slate-300 py-1 px-2.5 text-right font-mono-tabular">
+                        {v.headInjuryCount.toLocaleString()}
+                      </td>
+                      <td className="border border-slate-300 py-1 px-2.5 text-right font-mono-tabular">
+                        {v.referCount.toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
+        )}
+
         {/* Action Items for Meeting */}
         <section className="print-break-inside-avoid">
           <h2 className="text-sm font-bold text-[#0F294A] mb-2">
-            {reportFormat === 'official16' ? '6.' : '4.'} ประเด็นเร่งด่วนและข้อเสนอแนะเพื่อนำเข้าที่ประชุม / รายงาน สสจ.
+            {reportFormat === 'official16' ? '9.' : '4.'} ประเด็นเร่งด่วนและข้อเสนอแนะเพื่อนำเข้าที่ประชุม / รายงาน สสจ.
           </h2>
           {criticalAlerts.length === 0 ? (
             <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 p-3 rounded-lg">

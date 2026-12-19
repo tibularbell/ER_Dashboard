@@ -40,6 +40,100 @@ export interface InsuranceBreakdownItem {
   costPct: number;
 }
 
+export type ReferDestinationHospital =
+  | 'รพ.สระบุรี'
+  | 'รพ.พระพุทธบาท'
+  | 'รพ.พระนารายณ์มหาราช'
+  | 'รพ.พระนครศรีอยุธยา'
+  | 'รพ.ม.ธรรมศาสตร์/ศูนย์เฉพาะทาง'
+  | 'รพ.เอกชน / ขอกลับภูมิลำเนา';
+
+export interface ReferDestinationItem {
+  name: ReferDestinationHospital;
+  shortLabel: string;
+  count: number;
+  pct: number;
+  triage12Count: number;
+  avgLosMin: number;
+  topDiagnosis: string;
+}
+
+export type TrafficVehicleType =
+  | 'จักรยานยนต์'
+  | 'รถยนต์ส่วนบุคคล'
+  | 'รถกระบะ/บรรทุก'
+  | 'จักรยาน'
+  | 'คนเดินเท้า'
+  | 'รถโดยสาร/อื่นๆ';
+
+export type HelmetUsageStatus =
+  | 'สวมหมวกกันน็อก'
+  | 'ไม่สวมหมวกกันน็อก'
+  | 'ไม่ระบุ';
+
+export type TrafficTimeBandKey = 'day' | 'evening' | 'night';
+
+export interface TrafficVehicleStat {
+  vehicleType: TrafficVehicleType;
+  shortLabel: string;
+  count: number;
+  pct: number;
+  triage12Count: number;
+  headInjuryCount: number;
+  referCount: number;
+}
+
+export interface TrafficTimeBandStat {
+  key: TrafficTimeBandKey;
+  label: string;
+  timeRange: string;
+  count: number;
+  pct: number;
+  noHelmetCount: number;
+  noHelmetPct: number;
+  alcoholCount: number;
+  alcoholPct: number;
+}
+
+export interface TrafficAgeGroupStat {
+  ageGroup: 'เด็ก (0-14)' | 'วัยทำงาน (15-59)' | 'ผู้สูงอายุ (60+)';
+  count: number;
+  pct: number;
+  motorcycleCount: number;
+}
+
+export interface TraumaRoadAccidentSummary {
+  totalTrafficCases: number;
+  pctOfAllVisits: number;
+  motorcycleCases: number;
+  motorcyclePct: number;
+  helmetWornCount: number;
+  noHelmetCount: number;
+  helmetUnknownCount: number;
+  helmetKnownTotal: number;
+  helmetCompliancePct: number; // % of known motorcycle cases wearing helmet
+  helmetWornSevereCount: number;
+  helmetWornSeverePct: number;
+  noHelmetSevereCount: number;
+  noHelmetSeverePct: number;
+  alcoholSuspectedCount: number;
+  alcoholPct: number;
+  triage12Count: number;
+  triage12Pct: number;
+  headInjuryCount: number;
+  admitCount: number;
+  referCount: number;
+  deathCount: number;
+  peakHour: number;
+  peakHourLabel: string;
+  peakHourCount: number;
+  hourlyCounts: number[]; // length 24
+  vehicleBreakdown: TrafficVehicleStat[];
+  timeBandBreakdown: TrafficTimeBandStat[];
+  ageGroupBreakdown: TrafficAgeGroupStat[];
+  safetyStatus: 'อยู่ในเกณฑ์ดี' | 'เฝ้าระวังปานกลาง' | 'เสี่ยงสูง ต้องเร่งรณรงค์';
+}
+
 export type UserRole = 'admin' | 'staff' | 'viewer';
 
 export interface UserProfile {
@@ -86,7 +180,16 @@ export interface ErActivePatient {
   doctorSeenIso: string;
   source: 'seed' | 'csv' | 'hosxp';
   isArchived: boolean;
+  chronicConditions?: ChronicDiseaseTag[];
 }
+
+export type ChronicDiseaseTag =
+  | 'DM'
+  | 'HT'
+  | 'CVD'
+  | 'CKD'
+  | 'COPD_Asthma'
+  | 'Stroke';
 
 export interface ErVisitRecord {
   id: string;
@@ -108,6 +211,11 @@ export interface ErVisitRecord {
   ageGroup: 'เด็ก (0-14)' | 'วัยทำงาน (15-59)' | 'ผู้สูงอายุ (60+)';
   insuranceRight?: InsuranceRightType;
   estimatedCostThb?: number;
+  referDestination?: ReferDestinationHospital;
+  isRoadAccident?: boolean;
+  vehicleType?: TrafficVehicleType;
+  helmetStatus?: HelmetUsageStatus;
+  alcoholRelated?: boolean;
 }
 
 export interface AlertActionItem {
@@ -182,7 +290,44 @@ export interface MonthlySummaryMetrics {
   insuranceBreakdown: InsuranceBreakdownItem[];
   totalEstimatedCostThb: number;
   avgCostPerVisitThb: number;
+  referDestinations: ReferDestinationItem[];
+  totalReferOutCount: number;
+  nurseShiftWorkload: NurseShiftWorkloadItem[];
+  traumaAnalytics: TraumaRoadAccidentSummary;
   alerts: AlertActionItem[];
+}
+
+export interface NurseShiftWorkloadItem {
+  shiftKey: ShiftKey;
+  label: string;
+  timeRange: string;
+  totalPatients: number;
+  pct: number;
+  triageCounts: Record<TriageLevel, number>;
+  highAcuityCount: number;
+  highAcuityPct: number;
+  avgPatientsPerDay: number;
+  avgNursesOnDuty: number;
+  patientsPerNursePerShift: number;
+  recommendedNurses: number;
+  targetMaxRatio: number;
+  staffingStatus: 'เหมาะสม' | 'ภาระงานสูง' | 'ควรเสริมกำลัง';
+}
+
+export interface IndividualNurseWorkloadItem {
+  name: string;
+  position: string;
+  shiftCount: number;
+  morningShifts: number;
+  afternoonShifts: number;
+  nightShifts: number;
+  estimatedPatientsTotal: number;
+  patientSharePct: number;
+  morningPatients: number;
+  afternoonPatients: number;
+  nightPatients: number;
+  triageCounts: Record<TriageLevel, number>;
+  avgPatientsPerShift: number;
 }
 
 export interface ReplayPatientSnapshot {
@@ -231,3 +376,75 @@ export interface DoctorAlertEvent {
   acknowledged: boolean;
 }
 
+export type HandoverPriority = 'urgent' | 'high' | 'normal';
+
+export type HandoverCategory =
+  | 'คำสั่งแพทย์'
+  | 'ติดตามอาการ'
+  | 'รอผลตรวจ/ส่งต่อ'
+  | 'ส่งเวรทั่วไป';
+
+export interface ShiftHandoverNote {
+  id: string;
+  hospitalId: string;
+  shiftKey: ShiftKey;
+  shiftDate: string; // YYYY-MM-DD
+  priority: HandoverPriority;
+  category: HandoverCategory;
+  patientQueueCode: string; // '' if general shift note
+  message: string;
+  authorName: string;
+  authorRole: 'แพทย์' | 'พยาบาล' | 'จนท.ER';
+  acknowledged: boolean;
+  acknowledgedBy: string;
+  createdAtIso: string;
+  syncedToCloud?: boolean;
+}
+
+export type ReferTransportType =
+  | 'รถ EMS รพ.ดอนพุด'
+  | 'รถ Refer โรงพยาบาลแม่ข่าย'
+  | 'ญาติ/รถส่วนตัว'
+  | 'ประสาน 1669';
+
+export type ReferLogStatus =
+  | 'กำลังประสานปลายทาง'
+  | 'ส่งตัวออกเดินทางแล้ว'
+  | 'ปลายทางรับผู้ป่วยแล้ว'
+  | 'ยกเลิก/รักษาต่อที่ ER';
+
+export interface DailyReferLogEntry {
+  id: string;
+  hospitalId: string;
+  referDate: string; // YYYY-MM-DD
+  referTime: string; // HH:mm
+  patientQueueCode: string;
+  patientLabel: string; // de-identified masked label (PDPA)
+  triageLevel: TriageLevel;
+  destinationHospital: ReferDestinationHospital;
+  diagnosisOrReason: string;
+  transportType: ReferTransportType;
+  status: ReferLogStatus;
+  authorName: string;
+  notes: string;
+  createdAtIso: string;
+  syncedToCloud?: boolean;
+}
+
+export type PatientSpecialStatusTag =
+  | 'รอผลแล็บ'
+  | 'รอเอ็กซเรย์'
+  | 'เตรียม admit'
+  | 'รอประสาน Refer'
+  | 'สังเกตอาการใกล้ชิด'
+  | 'รอปรึกษาแพทย์เฉพาะทาง';
+
+export interface PatientFlagEntry {
+  patientId: string;
+  hospitalId: string;
+  pinned: boolean;
+  statusTags: PatientSpecialStatusTag[];
+  updatedBy: string;
+  updatedAtIso: string;
+  syncedToCloud?: boolean;
+}

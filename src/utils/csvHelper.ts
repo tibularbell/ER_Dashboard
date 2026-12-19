@@ -5,6 +5,7 @@ import {
   ErZone,
   InsuranceRightType,
   MonthlySummaryMetrics,
+  ReferDestinationHospital,
   TriageLevel,
 } from '../types/er';
 import { ActivePatientAlertEvaluation } from './erAnalytics';
@@ -105,6 +106,36 @@ export function exportMonthlyReportCsv(
       ins.count,
       `${ins.pct}% · ประมาณการค่าใช้จ่าย ${ins.totalCostThb.toLocaleString()} บาท (${ins.costPct}%)`,
     ]),
+    ...summary.referDestinations.map((dest) => [
+      'ปลายทางส่งต่อ (Refer Out)',
+      dest.name,
+      dest.count,
+      `${dest.pct}% · T1-T2 ${dest.triage12Count} ราย · เฉลี่ย ${dest.avgLosMin} นาที · โรคหลัก: ${dest.topDiagnosis}`,
+    ]),
+    ...summary.nurseShiftWorkload.map((sw) => [
+      'ภาระงานพยาบาลต่อเวร',
+      `${sw.label} (${sw.timeRange})`,
+      sw.totalPatients,
+      `${sw.pct}% · T1-T2 ${sw.highAcuityCount} ราย · ${sw.patientsPerNursePerShift} ราย/RN/เวร (${sw.staffingStatus})`,
+    ]),
+    [
+      'อุบัติเหตุจราจร',
+      'รวมเคสอุบัติเหตุจราจรทั้งหมด',
+      summary.traumaAnalytics.totalTrafficCases,
+      `${summary.traumaAnalytics.pctOfAllVisits}% ของผู้ป่วย ER · ช่วงพีค ${summary.traumaAnalytics.peakHourLabel} · แอลกอฮอล์ ${summary.traumaAnalytics.alcoholPct}%`,
+    ],
+    [
+      'อุบัติเหตุจราจร',
+      'การสวมหมวกกันน็อก (รถจักรยานยนต์)',
+      summary.traumaAnalytics.helmetWornCount,
+      `สวม ${summary.traumaAnalytics.helmetCompliancePct}% · ไม่สวม ${summary.traumaAnalytics.noHelmetCount} ราย · ไม่ระบุ ${summary.traumaAnalytics.helmetUnknownCount} ราย`,
+    ],
+    ...summary.traumaAnalytics.vehicleBreakdown.map((v) => [
+      'อุบัติเหตุตามยานพาหนะ',
+      v.vehicleType,
+      v.count,
+      `${v.pct}% · T1-T2 ${v.triage12Count} ราย · บาดเจ็บศีรษะ ${v.headInjuryCount} ราย · ส่งต่อ ${v.referCount} ราย`,
+    ]),
     ...summary.topDiagnoses.map((d, i) => ['Top 10 Dx', `${i + 1}. ${d.name}`, d.count, `${d.pct}%`]),
   ];
 
@@ -156,11 +187,12 @@ export function downloadCsvTemplate() {
     'revisit_48h',
     'insurance_right',
     'cost_thb',
+    'refer_destination',
   ];
   const sampleRows = [
-    [1, '09:15', 2, 8, 185, 'อายุรกรรม', 'Chest pain / ACS rule out (R07.4)', 'รับไว้ในโรงพยาบาล', 0, 'สิทธิบัตรทอง (UC)', 2450],
-    [1, '10:30', 3, 18, 125, 'ศัลยกรรม', 'Motorcycle accident (V29)', 'จำหน่ายกลับบ้าน', 0, 'พรบ. / กองทุนทดแทน', 1280],
-    [2, '14:20', 4, 28, 72, 'อายุรกรรม', 'FEVER (R50.9)', 'จำหน่ายกลับบ้าน', 0, 'ประกันสังคม (SSS)', 540],
+    [1, '09:15', 2, 8, 185, 'อายุรกรรม', 'Chest pain / ACS rule out (R07.4)', 'ส่งต่อ รพ.สระบุรี/ศูนย์', 0, 'สิทธิบัตรทอง (UC)', 2850, 'รพ.สระบุรี'],
+    [1, '10:30', 3, 18, 125, 'ศัลยกรรม', 'Motorcycle accident (V29)', 'จำหน่ายกลับบ้าน', 0, 'พรบ. / กองทุนทดแทน', 1280, ''],
+    [2, '14:20', 4, 28, 72, 'อายุรกรรม', 'FEVER (R50.9)', 'จำหน่ายกลับบ้าน', 0, 'ประกันสังคม (SSS)', 540, ''],
   ];
   downloadCsvFile('donphut-hosxp-er-template.csv', headers, sampleRows);
 }
@@ -193,6 +225,7 @@ export function parseErVisitsCsv(
   const revIdx = idx('revisit_48h');
   const insIdx = idx('insurance_right');
   const costIdx = idx('cost_thb');
+  const referDestIdx = idx('refer_destination');
 
   if (dayIdx === -1 || triageIdx === -1 || losIdx === -1) {
     return {
@@ -260,6 +293,21 @@ export function parseErVisitsCsv(
         ? Math.round(parsedCost)
         : undefined;
 
+    let referDestination: ReferDestinationHospital | undefined;
+    if (disposition === 'ส่งต่อ รพ.สระบุรี/ศูนย์') {
+      const rawRef = referDestIdx !== -1 ? cols[referDestIdx] || '' : '';
+      if (rawRef.includes('พระพุทธบาท')) referDestination = 'รพ.พระพุทธบาท';
+      else if (rawRef.includes('พระนารายณ์')) referDestination = 'รพ.พระนารายณ์มหาราช';
+      else if (rawRef.includes('อยุธยา')) referDestination = 'รพ.พระนครศรีอยุธยา';
+      else if (rawRef.includes('ธรรมศาสตร์') || rawRef.includes('มธ') || rawRef.includes('เฉพาะทาง')) {
+        referDestination = 'รพ.ม.ธรรมศาสตร์/ศูนย์เฉพาะทาง';
+      } else if (rawRef.includes('เอกชน') || rawRef.includes('ภูมิลำเนา')) {
+        referDestination = 'รพ.เอกชน / ขอกลับภูมิลำเนา';
+      } else {
+        referDestination = 'รพ.สระบุรี';
+      }
+    }
+
     visits.push({
       id: `csv-${monthKey}-${i}`,
       monthKey,
@@ -280,6 +328,7 @@ export function parseErVisitsCsv(
       ageGroup: 'วัยทำงาน (15-59)',
       insuranceRight,
       estimatedCostThb,
+      referDestination,
     });
   }
 

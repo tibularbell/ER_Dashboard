@@ -68,12 +68,219 @@
     page-break-before: always;
   }
 
+  thead {
+    display: table-header-group;
+  }
+
+  tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
   body.printing-wristband #root {
     display: none !important;
   }
 
   body.printing-wristband .wristband-print-only {
     display: block !important;
+  }
+
+  .t1-row-flash-light,
+  .t1-row-flash-dark,
+  .t1-badge-pulse-urgent,
+  .t1-badge-pulse-calm,
+  .t1-banner-flash,
+  .t1-board-frame-flash,
+  .t1-kpi-flash,
+  .t1-siren-icon {
+    animation: none !important;
+    box-shadow: none !important;
+  }
+}
+
+/* ===== Triage 1 (Resuscitation / Code Red) High-Visibility Alerts ===== */
+@keyframes t1RowPulseLight {
+  0%, 100% {
+    background-color: #fef2f2;
+    box-shadow: inset 0 0 0 2px #dc2626, inset 0 0 18px rgba(220, 38, 38, 0.14);
+  }
+  50% {
+    background-color: #fecaca;
+    box-shadow: inset 0 0 0 3px #b91c1c, inset 0 0 28px rgba(185, 28, 28, 0.28);
+  }
+}
+
+@keyframes t1RowPulseDark {
+  0%, 100% {
+    background-color: rgba(69, 10, 10, 0.85);
+    box-shadow: inset 0 0 0 2px #f87171, inset 0 0 18px rgba(248, 113, 113, 0.2);
+  }
+  50% {
+    background-color: rgba(153, 27, 27, 0.92);
+    box-shadow: inset 0 0 0 3px #fca5a5, inset 0 0 30px rgba(239, 68, 68, 0.42);
+  }
+}
+
+@keyframes t1BadgeHeartbeatUrgent {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.85), 0 4px 10px rgba(127, 29, 29, 0.4);
+  }
+  20% {
+    transform: scale(1.065);
+    box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.35), 0 6px 16px rgba(185, 28, 28, 0.55);
+  }
+  42% {
+    transform: scale(1);
+    box-shadow: 0 0 0 10px rgba(239, 68, 68, 0), 0 4px 10px rgba(127, 29, 29, 0.35);
+  }
+  60% {
+    transform: scale(1.045);
+    box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.3), 0 5px 14px rgba(185, 28, 28, 0.5);
+  }
+}
+
+@keyframes t1BadgeHeartbeatCalm {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.5);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.12);
+  }
+}
+
+@keyframes t1BannerBeacon {
+  0%, 100% {
+    background-color: #991b1b;
+    border-color: #7f1d1d;
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.65), 0 8px 24px rgba(127, 29, 29, 0.35);
+  }
+  50% {
+    background-color: #dc2626;
+    border-color: #fecaca;
+    box-shadow: 0 0 0 4px rgba(248, 113, 113, 0.55), 0 10px 28px rgba(220, 38, 38, 0.48);
+  }
+}
+
+@keyframes t1BoardPerimeter {
+  0%, 100% {
+    border-color: #dc2626;
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.45);
+  }
+  50% {
+    border-color: #ef4444;
+    box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.25);
+  }
+}
+
+@keyframes t1KpiPulse {
+  0%, 100% {
+    background-color: #fef2f2;
+    border-color: #dc2626;
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.35);
+  }
+  50% {
+    background-color: #fee2e2;
+    border-color: #b91c1c;
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.25);
+  }
+}
+
+@keyframes t1SirenSwing {
+  0%, 100% {
+    transform: rotate(0deg) scale(1);
+  }
+  15% {
+    transform: rotate(-14deg) scale(1.1);
+  }
+  30% {
+    transform: rotate(14deg) scale(1.1);
+  }
+  45% {
+    transform: rotate(-10deg) scale(1.06);
+  }
+  60% {
+    transform: rotate(10deg) scale(1.06);
+  }
+  75% {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+.t1-row-flash-light {
+  animation: t1RowPulseLight 1.15s ease-in-out infinite;
+}
+
+.t1-row-flash-dark {
+  animation: t1RowPulseDark 1.15s ease-in-out infinite;
+}
+
+.t1-badge-pulse-urgent {
+  animation: t1BadgeHeartbeatUrgent 1.15s ease-in-out infinite;
+}
+
+.t1-badge-pulse-calm {
+  animation: t1BadgeHeartbeatCalm 2.2s ease-in-out infinite;
+}
+
+.t1-banner-flash {
+  animation: t1BannerBeacon 1.15s ease-in-out infinite;
+}
+
+.t1-board-frame-flash {
+  animation: t1BoardPerimeter 1.4s ease-in-out infinite;
+}
+
+.t1-kpi-flash {
+  animation: t1KpiPulse 1.25s ease-in-out infinite;
+}
+
+.t1-siren-icon {
+  animation: t1SirenSwing 1.15s ease-in-out infinite;
+  transform-origin: center;
+}
+
+/* Accessibility: honor prefers-reduced-motion with bold static highlights instead of flashing */
+@media (prefers-reduced-motion: reduce) {
+  .t1-row-flash-light {
+    animation: none;
+    background-color: #fee2e2;
+    box-shadow: inset 0 0 0 3px #b91c1c;
+  }
+
+  .t1-row-flash-dark {
+    animation: none;
+    background-color: rgba(127, 29, 29, 0.88);
+    box-shadow: inset 0 0 0 3px #fca5a5;
+  }
+
+  .t1-badge-pulse-urgent,
+  .t1-badge-pulse-calm {
+    animation: none;
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.65);
+  }
+
+  .t1-banner-flash {
+    animation: none;
+    background-color: #991b1b;
+    border-color: #fecaca;
+    box-shadow: 0 0 0 2px #dc2626;
+  }
+
+  .t1-board-frame-flash {
+    animation: none;
+    border-color: #b91c1c;
+    box-shadow: 0 0 0 2px rgba(185, 28, 28, 0.45);
+  }
+
+  .t1-kpi-flash {
+    animation: none;
+    background-color: #fee2e2;
+    border-color: #b91c1c;
+  }
+
+  .t1-siren-icon {
+    animation: none;
   }
 }
 

@@ -28,32 +28,32 @@ const TRIAGE_WRISTBAND_STYLE: Record<
 > = {
   1: {
     label: 'T1 วิกฤต',
-    bgHex: '#DC2626',
-    bgClass: 'bg-red-600',
+    bgHex: '#B91C1C',
+    bgClass: 'bg-[#B91C1C]',
     textClass: 'text-white',
   },
   2: {
     label: 'T2 ฉุกเฉิน',
-    bgHex: '#EA580C',
-    bgClass: 'bg-orange-600',
-    textClass: 'text-white',
+    bgHex: '#F97316',
+    bgClass: 'bg-[#F97316]',
+    textClass: 'text-slate-950',
   },
   3: {
     label: 'T3 เร่งด่วน',
-    bgHex: '#D97706',
-    bgClass: 'bg-amber-500',
+    bgHex: '#FDE047',
+    bgClass: 'bg-[#FDE047]',
     textClass: 'text-slate-950',
   },
   4: {
     label: 'T4 กึ่งเร่งด่วน',
-    bgHex: '#059669',
-    bgClass: 'bg-emerald-600',
+    bgHex: '#15803D',
+    bgClass: 'bg-[#15803D]',
     textClass: 'text-white',
   },
   5: {
     label: 'T5 ไม่เร่งด่วน',
-    bgHex: '#475569',
-    bgClass: 'bg-slate-600',
+    bgHex: '#1D4ED8',
+    bgClass: 'bg-[#1D4ED8]',
     textClass: 'text-white',
   },
 };

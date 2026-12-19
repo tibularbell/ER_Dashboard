@@ -153,6 +153,82 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidHandoverNote(data) {
+      return data.keys().hasAll([
+          'hospitalId', 'shiftKey', 'shiftDate', 'priority', 'category',
+          'patientQueueCode', 'message', 'authorName', 'authorRole',
+          'acknowledged', 'acknowledgedBy', 'createdAtIso', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'hospitalId', 'shiftKey', 'shiftDate', 'priority', 'category',
+          'patientQueueCode', 'message', 'authorName', 'authorRole',
+          'acknowledged', 'acknowledgedBy', 'createdAtIso', 'updatedAt'
+        ])
+        && data.hospitalId is string && data.hospitalId == 'donphut'
+        && data.shiftKey in ['morning', 'afternoon', 'night']
+        && data.shiftDate is string && data.shiftDate.size() == 10 && data.shiftDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.priority in ['urgent', 'high', 'normal']
+        && data.category in ['คำสั่งแพทย์', 'ติดตามอาการ', 'รอผลตรวจ/ส่งต่อ', 'ส่งเวรทั่วไป']
+        && data.patientQueueCode is string && data.patientQueueCode.size() <= 32
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 500
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.authorRole in ['แพทย์', 'พยาบาล', 'จนท.ER']
+        && data.acknowledged is bool
+        && data.acknowledgedBy is string && data.acknowledgedBy.size() <= 100
+        && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReferLog(data) {
+      return data.keys().hasAll([
+          'hospitalId', 'referDate', 'referTime', 'patientQueueCode', 'patientLabel',
+          'triageLevel', 'destinationHospital', 'diagnosisOrReason', 'transportType',
+          'status', 'authorName', 'notes', 'createdAtIso', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'hospitalId', 'referDate', 'referTime', 'patientQueueCode', 'patientLabel',
+          'triageLevel', 'destinationHospital', 'diagnosisOrReason', 'transportType',
+          'status', 'authorName', 'notes', 'createdAtIso', 'updatedAt'
+        ])
+        && data.hospitalId is string && data.hospitalId == 'donphut'
+        && data.referDate is string && data.referDate.size() == 10 && data.referDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.referTime is string && data.referTime.size() == 5 && data.referTime.matches('^[0-9]{2}:[0-9]{2}$')
+        && data.patientQueueCode is string && data.patientQueueCode.size() <= 32
+        && data.patientLabel is string && data.patientLabel.size() >= 1 && data.patientLabel.size() <= 64
+        && data.triageLevel is int && data.triageLevel >= 1 && data.triageLevel <= 5
+        && data.destinationHospital in [
+          'รพ.สระบุรี', 'รพ.พระพุทธบาท', 'รพ.พระนารายณ์มหาราช',
+          'รพ.พระนครศรีอยุธยา', 'รพ.ม.ธรรมศาสตร์/ศูนย์เฉพาะทาง', 'รพ.เอกชน / ขอกลับภูมิลำเนา'
+        ]
+        && data.diagnosisOrReason is string && data.diagnosisOrReason.size() >= 1 && data.diagnosisOrReason.size() <= 240
+        && data.transportType in [
+          'รถ EMS รพ.ดอนพุด', 'รถ Refer โรงพยาบาลแม่ข่าย', 'ญาติ/รถส่วนตัว', 'ประสาน 1669'
+        ]
+        && data.status in [
+          'กำลังประสานปลายทาง', 'ส่งตัวออกเดินทางแล้ว', 'ปลายทางรับผู้ป่วยแล้ว', 'ยกเลิก/รักษาต่อที่ ER'
+        ]
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.notes is string && data.notes.size() <= 400
+        && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPatientFlag(data, patientId) {
+      return data.keys().hasAll([
+          'patientId', 'hospitalId', 'pinned', 'statusTags', 'updatedBy', 'updatedAtIso', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'patientId', 'hospitalId', 'pinned', 'statusTags', 'updatedBy', 'updatedAtIso', 'updatedAt'
+        ])
+        && data.patientId is string && data.patientId == patientId && isValidId(data.patientId)
+        && data.hospitalId is string && data.hospitalId == 'donphut'
+        && data.pinned is bool
+        && data.statusTags is list && data.statusTags.size() <= 6
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 100
+        && data.updatedAtIso is string && data.updatedAtIso.size() >= 10 && data.updatedAtIso.size() <= 40
+        && data.updatedAt is timestamp;
+    }
+
     match /test/connection {
       allow get: if true;
     }
@@ -275,6 +351,63 @@ service cloud.firestore {
           'scheduleJson', 'updatedBy', 'updatedAt'
         ]);
       allow delete: if isValidId(rosterId) && isAdmin();
+    }
+
+    match /er_handover_notes/{noteId} {
+      allow get: if isValidId(noteId) && resource.data.hospitalId == 'donphut';
+      allow list: if resource.data.hospitalId == 'donphut';
+      allow create: if isValidId(noteId)
+        && isStaff()
+        && isValidHandoverNote(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(noteId)
+        && isStaff()
+        && isValidHandoverNote(incoming())
+        && incoming().hospitalId == existing().hospitalId
+        && incoming().createdAtIso == existing().createdAtIso
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'acknowledged', 'acknowledgedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(noteId) && isAdmin();
+    }
+
+    match /er_refer_logs/{logId} {
+      allow get: if isValidId(logId) && resource.data.hospitalId == 'donphut';
+      allow list: if resource.data.hospitalId == 'donphut';
+      allow create: if isValidId(logId)
+        && isStaff()
+        && isValidReferLog(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(logId)
+        && isStaff()
+        && isValidReferLog(incoming())
+        && incoming().hospitalId == existing().hospitalId
+        && incoming().createdAtIso == existing().createdAtIso
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    match /er_patient_flags/{patientId} {
+      allow get: if isValidId(patientId) && resource.data.hospitalId == 'donphut';
+      allow list: if resource.data.hospitalId == 'donphut';
+      allow create: if isValidId(patientId)
+        && isStaff()
+        && isValidPatientFlag(incoming(), patientId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(patientId)
+        && isStaff()
+        && isValidPatientFlag(incoming(), patientId)
+        && incoming().patientId == existing().patientId
+        && incoming().hospitalId == existing().hospitalId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'pinned', 'statusTags', 'updatedBy', 'updatedAtIso', 'updatedAt'
+        ]);
+      allow delete: if isValidId(patientId) && isAdmin();
     }
   }
 }

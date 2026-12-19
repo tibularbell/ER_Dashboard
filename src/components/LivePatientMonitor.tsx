@@ -1,27 +1,60 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Ambulance,
   Barcode,
   BedDouble,
   BellRing,
   Check,
   CheckCircle2,
+  ClipboardPen,
   Clock,
+  Copy,
   Download,
+  MapPin,
+  Moon,
+  Pin,
   Printer,
   RefreshCw,
   Search,
+  Send,
   ShieldAlert,
+  Siren,
   Stethoscope,
+  Sun,
+  Tag,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import { ErActivePatient, ErTargetConfig, TriageLevel } from '../types/er';
+import {
+  ChronicDiseaseTag,
+  DailyReferLogEntry,
+  ErActivePatient,
+  ErTargetConfig,
+  HandoverCategory,
+  HandoverPriority,
+  PatientFlagEntry,
+  PatientSpecialStatusTag,
+  ReferLogStatus,
+  ShiftHandoverNote,
+  ShiftKey,
+} from '../types/er';
+import {
+  PATIENT_SPECIAL_STATUS_META,
+  PATIENT_SPECIAL_STATUS_ORDER,
+} from '../utils/patientFlags';
+import { DailyReferLogModal, SaveReferLogInput } from './DailyReferLogModal';
+import { DailyReferLogPanel } from './DailyReferLogPanel';
 import { PatientWristbandModal } from './PatientWristbandModal';
+import { ReferSummaryModal } from './ReferSummaryModal';
+import { ShiftHandoverModal } from './ShiftHandoverModal';
+import { ShiftHandoverPanel } from './ShiftHandoverPanel';
+import { TriageBadge, TriageLegendBar } from './TriageBadge';
 import {
   getAudioContextState,
   playErAlertTone,
+  triggerEmergencyVibration,
   unlockAudioContext,
 } from '../utils/audioAlert';
 import { exportActiveQueueCsv } from '../utils/csvHelper';
@@ -29,6 +62,25 @@ import {
   ActivePatientAlertEvaluation,
   evaluateActivePatientStatus,
 } from '../utils/erAnalytics';
+import {
+  buildReferSummaryText,
+  copyTextToClipboard,
+} from '../utils/referSummary';
+import {
+  CHRONIC_DISEASE_META,
+  CHRONIC_DISEASE_ORDER,
+  formatChronicTagsThai,
+  getPatientChronicTags,
+} from '../utils/chronicDisease';
+import {
+  ER_WORK_ZONE_META,
+  ER_WORK_ZONE_ORDER,
+  ErWorkZoneFilterKey,
+  getPrimaryClinicalZoneKey,
+  isPediatricPatient,
+  matchesWorkZoneFilter,
+  matchesZoneSearchQuery,
+} from '../utils/erZones';
 
 interface LivePatientMonitorProps {
   patients: ErActivePatient[];
@@ -52,38 +104,31 @@ interface LivePatientMonitorProps {
   unackDoctorAlertCount?: number;
   onAlertOnCallDoctor?: () => void;
   onOpenRoster?: () => void;
+  handoverNotes?: ShiftHandoverNote[];
+  canAcknowledgeHandover?: boolean;
+  canDeleteHandover?: boolean;
+  defaultHandoverAuthor?: string;
+  onSaveHandoverNote?: (params: {
+    shiftKey: ShiftKey;
+    priority: HandoverPriority;
+    category: HandoverCategory;
+    patientQueueCode: string;
+    message: string;
+    authorName: string;
+    authorRole: 'แพทย์' | 'พยาบาล' | 'จนท.ER';
+  }) => Promise<void>;
+  onAcknowledgeHandoverNote?: (noteId: string) => void;
+  onDeleteHandoverNote?: (noteId: string) => void;
+  referLogs?: DailyReferLogEntry[];
+  canUpdateReferLog?: boolean;
+  canDeleteReferLog?: boolean;
+  onSaveReferLog?: (params: SaveReferLogInput) => Promise<void>;
+  onUpdateReferLogStatus?: (logId: string, status: ReferLogStatus) => void;
+  onDeleteReferLog?: (logId: string) => void;
+  patientFlags?: Record<string, PatientFlagEntry>;
+  onTogglePatientPin?: (patientId: string) => void;
+  onTogglePatientStatusTag?: (patientId: string, tag: PatientSpecialStatusTag) => void;
 }
-
-const TRIAGE_META: Record<
-  TriageLevel,
-  { name: string; colorClass: string; badgeBg: string }
-> = {
-  1: {
-    name: 'T1 วิกฤต',
-    colorClass: 'text-red-700',
-    badgeBg: 'bg-red-600 text-white',
-  },
-  2: {
-    name: 'T2 ฉุกเฉิน',
-    colorClass: 'text-orange-700',
-    badgeBg: 'bg-orange-500 text-white',
-  },
-  3: {
-    name: 'T3 เร่งด่วน',
-    colorClass: 'text-amber-700',
-    badgeBg: 'bg-amber-400 text-slate-900',
-  },
-  4: {
-    name: 'T4 กึ่งเร่งด่วน',
-    colorClass: 'text-emerald-700',
-    badgeBg: 'bg-emerald-600 text-white',
-  },
-  5: {
-    name: 'T5 ไม่เร่งด่วน',
-    colorClass: 'text-slate-700',
-    badgeBg: 'bg-slate-200 text-slate-800',
-  },
-};
 
 function formatDurationThai(totalMinutes: number): string {
   if (totalMinutes < 60) return `${totalMinutes} น.`;
@@ -104,13 +149,54 @@ export function LivePatientMonitor({
   unackDoctorAlertCount = 0,
   onAlertOnCallDoctor,
   onOpenRoster,
+  handoverNotes = [],
+  canAcknowledgeHandover = false,
+  canDeleteHandover = false,
+  defaultHandoverAuthor = '',
+  onSaveHandoverNote,
+  onAcknowledgeHandoverNote,
+  onDeleteHandoverNote,
+  referLogs = [],
+  canUpdateReferLog = false,
+  canDeleteReferLog = false,
+  onSaveReferLog,
+  onUpdateReferLogStatus,
+  onDeleteReferLog,
+  patientFlags = {},
+  onTogglePatientPin,
+  onTogglePatientStatusTag,
 }: LivePatientMonitorProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [filterMode, setFilterMode] = useState<'all' | 'alerts' | 'waiting' | 't12'>('all');
+  const [filterMode, setFilterMode] = useState<'all' | 't1' | 'alerts' | 'waiting' | 't12'>('all');
+  const [zoneFilter, setZoneFilter] = useState<ErWorkZoneFilterKey>('all');
+  const [chronicFilter, setChronicFilter] = useState<'all' | 'ncds' | ChronicDiseaseTag>('all');
+  const [flagFilter, setFlagFilter] = useState<'all' | 'pinned' | PatientSpecialStatusTag>('all');
+  const [editingTagsPatientId, setEditingTagsPatientId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedEval, setSelectedEval] = useState<ActivePatientAlertEvaluation | null>(null);
   const [wristbandOpen, setWristbandOpen] = useState(false);
   const [wristbandPatient, setWristbandPatient] = useState<ErActivePatient | null>(null);
+  const [referModalEval, setReferModalEval] = useState<ActivePatientAlertEvaluation | null>(null);
+  const [handoverModalOpen, setHandoverModalOpen] = useState(false);
+  const [handoverPatientCode, setHandoverPatientCode] = useState('');
+  const [referLogModalOpen, setReferLogModalOpen] = useState(false);
+  const [referLogPatient, setReferLogPatient] = useState<ErActivePatient | null>(null);
+  const [copiedPatientId, setCopiedPatientId] = useState<string | null>(null);
+  const [lowLightMode, setLowLightMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('donphut_er_lowlight_board') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('donphut_er_lowlight_board', String(lowLightMode));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [lowLightMode]);
 
   const [audioEnabled, setAudioEnabled] = useState<boolean>(() => {
     try {
@@ -124,7 +210,31 @@ export function LivePatientMonitor({
     () => getAudioContextState() === 'running',
   );
   const [acknowledgedKeys, setAcknowledgedKeys] = useState<Set<string>>(() => new Set());
+  const [t1CountdownSec, setT1CountdownSec] = useState<number>(15);
   const lastAlertedRef = useRef<Map<string, number>>(new Map());
+  const baseTitleRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!copiedPatientId) return;
+    const t = setTimeout(() => setCopiedPatientId(null), 2200);
+    return () => clearTimeout(t);
+  }, [copiedPatientId]);
+
+  const handleQuickCopyRefer = async (evalItem: ActivePatientAlertEvaluation) => {
+    const text = buildReferSummaryText({
+      evalItem,
+      targets,
+      doctorName: currentShiftDoctor?.doctorName ?? '',
+      doctorExt: currentShiftDoctor?.ext ?? '',
+    });
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      setCopiedPatientId(evalItem.patient.id);
+    } else {
+      // Fallback: open modal so user can select & copy manually
+      setReferModalEval(evalItem);
+    }
+  };
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 15_000);
@@ -177,80 +287,274 @@ export function LivePatientMonitor({
     const waiting = evaluated.filter(
       (e) => e.patient.stage === 'รอคัดกรอง' || e.patient.stage === 'รอพบแพทย์',
     ).length;
+    const t1 = evaluated.filter((e) => e.patient.triageLevel === 1).length;
     const t12 = evaluated.filter((e) => e.patient.triageLevel <= 2).length;
-    return { total: evaluated.length, critical, warning, waiting, t12 };
+    return { total: evaluated.length, critical, warning, waiting, t1, t12 };
   }, [evaluated]);
+
+  const chronicTagsMap = useMemo(() => {
+    const map = new Map<string, ChronicDiseaseTag[]>();
+    for (const item of evaluated) {
+      map.set(item.patient.id, getPatientChronicTags(item.patient));
+    }
+    return map;
+  }, [evaluated]);
+
+  const chronicCounts = useMemo(() => {
+    const byTag: Record<ChronicDiseaseTag, number> = {
+      DM: 0,
+      HT: 0,
+      CVD: 0,
+      CKD: 0,
+      COPD_Asthma: 0,
+      Stroke: 0,
+    };
+    let ncds = 0;
+    for (const item of evaluated) {
+      const tags = chronicTagsMap.get(item.patient.id) ?? [];
+      if (tags.length > 0) ncds += 1;
+      for (const t of tags) {
+        byTag[t] += 1;
+      }
+    }
+    return { ncds, byTag };
+  }, [evaluated, chronicTagsMap]);
+
+  const zoneCounts = useMemo(() => {
+    const countsByZone: Record<Exclude<ErWorkZoneFilterKey, 'all'>, number> = {
+      trauma_ry: 0,
+      red_resus: 0,
+      yellow_acute: 0,
+      observation: 0,
+      green_general: 0,
+      pediatric: 0,
+      triage: 0,
+    };
+    for (const item of evaluated) {
+      for (const zk of ER_WORK_ZONE_ORDER) {
+        if (matchesWorkZoneFilter(item.patient, zk)) {
+          countsByZone[zk] += 1;
+        }
+      }
+    }
+    return countsByZone;
+  }, [evaluated]);
+
+  const flagCounts = useMemo(() => {
+    let pinned = 0;
+    const byTag: Record<PatientSpecialStatusTag, number> = {
+      รอผลแล็บ: 0,
+      รอเอ็กซเรย์: 0,
+      'เตรียม admit': 0,
+      'รอประสาน Refer': 0,
+      สังเกตอาการใกล้ชิด: 0,
+      รอปรึกษาแพทย์เฉพาะทาง: 0,
+    };
+    for (const item of evaluated) {
+      const f = patientFlags[item.patient.id];
+      if (!f) continue;
+      if (f.pinned) pinned += 1;
+      for (const t of f.statusTags) {
+        if (t in byTag) byTag[t] += 1;
+      }
+    }
+    return { pinned, byTag };
+  }, [evaluated, patientFlags]);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return evaluated.filter((item) => {
-      if (filterMode === 'alerts' && item.alertLevel === 'nominal') return false;
-      if (
-        filterMode === 'waiting' &&
-        item.patient.stage !== 'รอคัดกรอง' &&
-        item.patient.stage !== 'รอพบแพทย์'
-      ) {
-        return false;
-      }
-      if (filterMode === 't12' && item.patient.triageLevel > 2) return false;
-      if (!q) return true;
-      return (
-        item.patient.queueCode.toLowerCase().includes(q) ||
-        item.patient.maskedLabel.toLowerCase().includes(q) ||
-        item.patient.bedLabel.toLowerCase().includes(q) ||
-        item.patient.chiefComplaint.toLowerCase().includes(q) ||
-        item.patient.clinic.toLowerCase().includes(q)
-      );
-    });
-  }, [evaluated, filterMode, searchQuery]);
+    return evaluated
+      .filter((item) => {
+        if (filterMode === 't1' && item.patient.triageLevel !== 1) return false;
+        if (filterMode === 'alerts' && item.alertLevel === 'nominal') return false;
+        if (
+          filterMode === 'waiting' &&
+          item.patient.stage !== 'รอคัดกรอง' &&
+          item.patient.stage !== 'รอพบแพทย์'
+        ) {
+          return false;
+        }
+        if (filterMode === 't12' && item.patient.triageLevel > 2) return false;
+        if (!matchesWorkZoneFilter(item.patient, zoneFilter)) return false;
+
+        const flag = patientFlags[item.patient.id];
+        const statusTags = flag?.statusTags ?? [];
+        if (flagFilter === 'pinned' && !flag?.pinned) return false;
+        if (
+          flagFilter !== 'all' &&
+          flagFilter !== 'pinned' &&
+          !statusTags.includes(flagFilter)
+        ) {
+          return false;
+        }
+
+        const tags = chronicTagsMap.get(item.patient.id) ?? [];
+        if (chronicFilter === 'ncds' && tags.length === 0) return false;
+        if (
+          chronicFilter !== 'all' &&
+          chronicFilter !== 'ncds' &&
+          !tags.includes(chronicFilter)
+        ) {
+          return false;
+        }
+
+        if (!q) return true;
+        const matchesChronic =
+          (tags.length > 0 && (q.includes('ncd') || q.includes('โรคเรื้อรัง'))) ||
+          tags.some((t) => {
+            const meta = CHRONIC_DISEASE_META[t];
+            return (
+              meta.shortLabel.toLowerCase().includes(q) ||
+              meta.fullLabel.toLowerCase().includes(q) ||
+              meta.filterLabel.toLowerCase().includes(q)
+            );
+          });
+        const matchesSpecialStatus =
+          (flag?.pinned && q.includes('ปักหมุด')) ||
+          statusTags.some((st) => st.toLowerCase().includes(q));
+
+        return (
+          item.patient.queueCode.toLowerCase().includes(q) ||
+          item.patient.maskedLabel.toLowerCase().includes(q) ||
+          item.patient.bedLabel.toLowerCase().includes(q) ||
+          item.patient.chiefComplaint.toLowerCase().includes(q) ||
+          item.patient.clinic.toLowerCase().includes(q) ||
+          matchesZoneSearchQuery(item.patient, q) ||
+          matchesChronic ||
+          matchesSpecialStatus
+        );
+      })
+      .sort((a, b) => {
+        const aPinned = patientFlags[a.patient.id]?.pinned ? 1 : 0;
+        const bPinned = patientFlags[b.patient.id]?.pinned ? 1 : 0;
+        return bPinned - aPinned;
+      });
+  }, [evaluated, filterMode, zoneFilter, flagFilter, chronicFilter, searchQuery, chronicTagsMap, patientFlags]);
 
   const occupancyPct = Math.round(
     (counts.total / Math.max(1, targets.erBedCapacity)) * 100,
   );
 
-  // Identify Triage 1 or Wait-Exceeded cases requiring immediate Audio Alert
-  const urgentAudioCases = useMemo(() => {
+  // Separate Triage 1 (Resuscitation / Code Red) from Wait-Exceeded alerts
+  const triage1Cases = useMemo(() => {
     return evaluated
-      .filter((item) => item.patient.triageLevel === 1 || item.waitExceeded)
+      .filter((item) => item.patient.triageLevel === 1)
       .map((item) => ({
         evalItem: item,
-        alertKey: `${item.patient.id}:${item.patient.triageLevel === 1 ? 'T1' : 'WAIT'}`,
-        kind: (item.patient.triageLevel === 1 ? 'triage1' : 'wait_exceeded') as
-          | 'triage1'
-          | 'wait_exceeded',
+        alertKey: `${item.patient.id}:T1`,
       }));
   }, [evaluated]);
 
-  const unacknowledgedUrgent = useMemo(
-    () => urgentAudioCases.filter((u) => !acknowledgedKeys.has(u.alertKey)),
-    [urgentAudioCases, acknowledgedKeys],
+  const unackTriage1Cases = useMemo(
+    () => triage1Cases.filter((u) => !acknowledgedKeys.has(u.alertKey)),
+    [triage1Cases, acknowledgedKeys],
   );
 
+  const waitOnlyCases = useMemo(() => {
+    return evaluated
+      .filter((item) => item.patient.triageLevel !== 1 && item.waitExceeded)
+      .map((item) => ({
+        evalItem: item,
+        alertKey: `${item.patient.id}:WAIT`,
+      }));
+  }, [evaluated]);
+
+  const unackWaitCases = useMemo(
+    () => waitOnlyCases.filter((u) => !acknowledgedKeys.has(u.alertKey)),
+    [waitOnlyCases, acknowledgedKeys],
+  );
+
+  const T1_REPEAT_INTERVAL_MS = 15_000;
+  const WAIT_REMINDER_INTERVAL_MS = 180_000;
+
+  // Immediate trigger when a new unacknowledged T1 or wait-exceeded case appears
   useEffect(() => {
-    if (!audioEnabled || !audioUnlocked || unacknowledgedUrgent.length === 0) {
-      return;
-    }
+    if (!audioEnabled || !audioUnlocked) return;
+    if (unackTriage1Cases.length === 0 && unackWaitCases.length === 0) return;
 
     const now = Date.now();
-    const REMINDER_INTERVAL_MS = 180_000; // Re-alert every 3 minutes if unacknowledged
     let shouldTriggerT1 = false;
     let shouldTriggerWait = false;
 
-    for (const u of unacknowledgedUrgent) {
+    for (const u of unackTriage1Cases) {
       const lastTs = lastAlertedRef.current.get(u.alertKey) ?? 0;
-      if (now - lastTs >= REMINDER_INTERVAL_MS) {
-        if (u.kind === 'triage1') shouldTriggerT1 = true;
-        else shouldTriggerWait = true;
+      if (now - lastTs >= T1_REPEAT_INTERVAL_MS) {
+        shouldTriggerT1 = true;
+        lastAlertedRef.current.set(u.alertKey, now);
+      }
+    }
+
+    for (const u of unackWaitCases) {
+      const lastTs = lastAlertedRef.current.get(u.alertKey) ?? 0;
+      if (now - lastTs >= WAIT_REMINDER_INTERVAL_MS) {
+        shouldTriggerWait = true;
         lastAlertedRef.current.set(u.alertKey, now);
       }
     }
 
     if (shouldTriggerT1) {
       void playErAlertTone('triage1');
+      triggerEmergencyVibration();
+      setT1CountdownSec(T1_REPEAT_INTERVAL_MS / 1000);
     } else if (shouldTriggerWait) {
       void playErAlertTone('wait_exceeded');
     }
-  }, [audioEnabled, audioUnlocked, unacknowledgedUrgent]);
+  }, [audioEnabled, audioUnlocked, unackTriage1Cases, unackWaitCases]);
+
+  // Continuous 1-second tick for repeating Triage 1 alarm countdown while unacknowledged
+  useEffect(() => {
+    if (!audioEnabled || !audioUnlocked || unackTriage1Cases.length === 0) {
+      setT1CountdownSec(T1_REPEAT_INTERVAL_MS / 1000);
+      return;
+    }
+
+    const tick = setInterval(() => {
+      setT1CountdownSec((prev) => {
+        if (prev <= 1) {
+          const now = Date.now();
+          for (const u of unackTriage1Cases) {
+            lastAlertedRef.current.set(u.alertKey, now);
+          }
+          void playErAlertTone('triage1');
+          triggerEmergencyVibration();
+          return T1_REPEAT_INTERVAL_MS / 1000;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(tick);
+  }, [audioEnabled, audioUnlocked, unackTriage1Cases]);
+
+  // Flash browser tab title whenever unacknowledged Triage 1 cases exist
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (baseTitleRef.current === null) {
+      baseTitleRef.current = document.title;
+    }
+
+    if (unackTriage1Cases.length === 0) {
+      document.title = baseTitleRef.current;
+      return;
+    }
+
+    let toggle = false;
+    const base = baseTitleRef.current;
+    const count = unackTriage1Cases.length;
+    const timer = setInterval(() => {
+      toggle = !toggle;
+      document.title = toggle
+        ? `🚨 T1 วิกฤต (${count} ราย)! — ห้องฉุกเฉิน`
+        : `⚠️ ต้องดูแลทันที (${count}) · ${base}`;
+    }, 900);
+
+    return () => {
+      clearInterval(timer);
+      if (baseTitleRef.current !== null) {
+        document.title = baseTitleRef.current;
+      }
+    };
+  }, [unackTriage1Cases.length]);
 
   const handleToggleAudio = async () => {
     const next = !audioEnabled;
@@ -259,20 +563,67 @@ export function LivePatientMonitor({
       const ok = await unlockAudioContext();
       setAudioUnlocked(ok);
       if (ok) {
-        await playErAlertTone('wait_exceeded');
+        await playErAlertTone(unackTriage1Cases.length > 0 ? 'triage1' : 'wait_exceeded');
+        if (unackTriage1Cases.length > 0) {
+          triggerEmergencyVibration();
+          setT1CountdownSec(T1_REPEAT_INTERVAL_MS / 1000);
+        }
       }
+    }
+  };
+
+  const handleUnlockAudioNow = async () => {
+    setAudioEnabled(true);
+    const ok = await unlockAudioContext();
+    setAudioUnlocked(ok);
+    if (ok && unackTriage1Cases.length > 0) {
+      await playErAlertTone('triage1');
+      triggerEmergencyVibration();
+      setT1CountdownSec(T1_REPEAT_INTERVAL_MS / 1000);
     }
   };
 
   const handleTestAudio = async () => {
     const ok = await playErAlertTone('triage1');
     setAudioUnlocked(ok);
+    triggerEmergencyVibration();
   };
 
-  const handleAcknowledgeAll = () => {
+  const handleAcknowledgeTriage1 = (patientId: string) => {
+    const key = `${patientId}:T1`;
     setAcknowledgedKeys((prev) => {
       const next = new Set(prev);
-      for (const u of urgentAudioCases) {
+      next.add(key);
+      return next;
+    });
+  };
+
+  const handleAcknowledgeAllTriage1 = () => {
+    setAcknowledgedKeys((prev) => {
+      const next = new Set(prev);
+      for (const u of triage1Cases) {
+        next.add(u.alertKey);
+      }
+      return next;
+    });
+  };
+
+  const handleRearmTriage1Alerts = () => {
+    setAcknowledgedKeys((prev) => {
+      const next = new Set(prev);
+      for (const u of triage1Cases) {
+        next.delete(u.alertKey);
+        lastAlertedRef.current.delete(u.alertKey);
+      }
+      return next;
+    });
+    setT1CountdownSec(T1_REPEAT_INTERVAL_MS / 1000);
+  };
+
+  const handleAcknowledgeAllWait = () => {
+    setAcknowledgedKeys((prev) => {
+      const next = new Set(prev);
+      for (const u of waitOnlyCases) {
         next.add(u.alertKey);
       }
       return next;
@@ -324,10 +675,10 @@ export function LivePatientMonitor({
             <button
               type="button"
               onClick={handleTestAudio}
-              className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[44px] px-3 py-2 rounded-lg border border-red-300 bg-red-50 text-red-900 text-xs font-semibold hover:bg-red-100 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <BellRing className="w-3.5 h-3.5" />
-              ทดสอบเสียง
+              <Siren className="w-3.5 h-3.5 text-red-700" />
+              ทดสอบเสียง T1
             </button>
             <button
               type="button"
@@ -345,6 +696,24 @@ export function LivePatientMonitor({
                 className="min-h-[44px] px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 ซิงค์คิวขึ้นฐานข้อมูลกลาง
+              </button>
+            )}
+            {onSaveHandoverNote && (
+              <button
+                type="button"
+                onClick={() => {
+                  setHandoverPatientCode('');
+                  setHandoverModalOpen(true);
+                }}
+                className="min-h-[44px] px-3.5 py-2 rounded-lg border border-amber-500 bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ClipboardPen className="w-4 h-4" />
+                <span>บันทึกส่งเวร (Handover)</span>
+                {handoverNotes.filter((n) => !n.acknowledged).length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-red-700 text-white text-[10px] font-mono-tabular font-bold">
+                    {handoverNotes.filter((n) => !n.acknowledged).length}
+                  </span>
+                )}
               </button>
             )}
             <button
@@ -369,39 +738,150 @@ export function LivePatientMonitor({
           </div>
         </div>
 
-        {/* Active Audio Alert Banner for Triage 1 & Wait-Exceeded */}
-        {urgentAudioCases.length > 0 && (
-          <div className="mt-3 p-3 rounded-lg bg-red-50 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="flex items-start sm:items-center gap-2.5 text-xs text-red-900">
-              <BellRing className="w-4 h-4 text-red-600 shrink-0 mt-0.5 sm:mt-0" />
+        {/* Dedicated High-Visibility Flashing Emergency Banner for Triage 1 */}
+        {triage1Cases.length > 0 && unackTriage1Cases.length > 0 && (
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="mt-3 p-4 rounded-xl border-2 text-white t1-banner-flash flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-xl bg-white/15 border border-white/40 flex items-center justify-center shrink-0">
+                <Siren className="w-6 h-6 text-white t1-siren-icon" strokeWidth={2.5} />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm sm:text-base font-black tracking-tight">
+                    แจ้งเตือนวิกฤตฉุกเฉินขั้นสูงสุด · Triage 1 ({unackTriage1Cases.length} ราย)
+                  </span>
+                  {audioEnabled && audioUnlocked && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/30 text-amber-200 text-[11px] font-bold font-mono-tabular whitespace-nowrap">
+                      <Volume2 className="w-3 h-3" />
+                      เตือนซ้ำใน {t1CountdownSec} วิ
+                    </span>
+                  )}
+                  {!audioEnabled && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/35 text-red-100 text-[11px] font-bold whitespace-nowrap">
+                      <VolumeX className="w-3 h-3" />
+                      เสียงถูกปิดอยู่
+                    </span>
+                  )}
+                </div>
+                <div className="text-xs sm:text-sm text-red-50 font-medium mt-1">
+                  {unackTriage1Cases
+                    .slice(0, 3)
+                    .map(
+                      (u) =>
+                        `${u.evalItem.patient.queueCode} · ${u.evalItem.patient.bedLabel} (${u.evalItem.patient.chiefComplaint})`,
+                    )
+                    .join('  |  ')}
+                  {unackTriage1Cases.length > 3 &&
+                    `  และอีก ${unackTriage1Cases.length - 3} ราย`}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {(!audioEnabled || !audioUnlocked) && (
+                <button
+                  type="button"
+                  onClick={handleUnlockAudioNow}
+                  className="min-h-[44px] px-3.5 py-2 rounded-lg bg-amber-300 hover:bg-amber-200 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-sm"
+                >
+                  <Volume2 className="w-4 h-4" />
+                  เปิดเสียงเตือน T1 ทันที
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setFilterMode(filterMode === 't1' ? 'all' : 't1')}
+                className="min-h-[44px] px-3.5 py-2 rounded-lg bg-white/15 hover:bg-white/25 border border-white/50 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Siren className="w-4 h-4" />
+                {filterMode === 't1' ? 'แสดงทุกเคส' : `ดูเฉพาะ T1 (${triage1Cases.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={handleAcknowledgeAllTriage1}
+                className="min-h-[44px] px-4 py-2 rounded-lg bg-white hover:bg-red-50 text-red-900 text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-md"
+              >
+                <Check className="w-4 h-4 stroke-[3]" />
+                รับทราบ T1 ทั้งหมด (หยุดเสียง)
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Persistent Calm Strip when Triage 1 cases remain active after acknowledgement */}
+        {triage1Cases.length > 0 && unackTriage1Cases.length === 0 && (
+          <div className="mt-3 p-3 rounded-lg bg-red-950 text-white border border-red-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-start sm:items-center gap-2.5 text-xs">
+              <span className="inline-flex h-2.5 w-2.5 rounded-full bg-red-400 shrink-0 mt-1 sm:mt-0 animate-pulse" />
               <div>
                 <span className="font-bold">
-                  แจ้งเตือนฉุกเฉินอัตโนมัติ ({urgentAudioCases.length} ราย):
+                  เฝ้าระวังเคสวิกฤต Triage 1 ต่อเนื่อง ({triage1Cases.length} ราย · รับทราบครบแล้ว):
                 </span>{' '}
-                {urgentAudioCases
+                <span className="text-red-100">
+                  {triage1Cases
+                    .slice(0, 3)
+                    .map((u) => `${u.evalItem.patient.queueCode} (${u.evalItem.patient.bedLabel})`)
+                    .join(' · ')}
+                </span>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setFilterMode(filterMode === 't1' ? 'all' : 't1')}
+                className="min-h-[36px] px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+              >
+                {filterMode === 't1' ? 'แสดงทุกเคส' : `ดูเฉพาะ T1 (${triage1Cases.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={handleRearmTriage1Alerts}
+                className="min-h-[36px] px-3 py-1 rounded-lg bg-red-700 hover:bg-red-600 border border-red-400 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <BellRing className="w-3.5 h-3.5" />
+                เปิดแจ้งเตือนซ้ำ
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Active Audio Alert Banner for Wait-Exceeded (Non-T1) */}
+        {waitOnlyCases.length > 0 && (
+          <div className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-start sm:items-center gap-2.5 text-xs text-amber-950">
+              <BellRing className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
+              <div>
+                <span className="font-bold">
+                  แจ้งเตือนรอพบแพทย์เกินเกณฑ์ ({waitOnlyCases.length} ราย):
+                </span>{' '}
+                {waitOnlyCases
                   .slice(0, 3)
                   .map(
                     (u) =>
                       `${u.evalItem.patient.queueCode} (T${u.evalItem.patient.triageLevel} · ${u.evalItem.patient.bedLabel})`,
                   )
                   .join(' · ')}
-                {urgentAudioCases.length > 3 && ` และอีก ${urgentAudioCases.length - 3} ราย`}
-                {audioEnabled && !audioUnlocked && (
+                {waitOnlyCases.length > 3 && ` และอีก ${waitOnlyCases.length - 3} ราย`}
+                {audioEnabled && !audioUnlocked && unackTriage1Cases.length === 0 && (
                   <span className="block sm:inline sm:ml-2 text-amber-800 font-medium">
-                    · แตะหน้าจอหรือกด &ldquo;ทดสอบเสียง&rdquo; เพื่อปลดล็อกเสียงเตือนบนเบราว์เซอร์
+                    · แตะหน้าจอหรือกด &ldquo;ทดสอบเสียง T1&rdquo; เพื่อปลดล็อกเสียงเตือนบนเบราว์เซอร์
                   </span>
                 )}
               </div>
             </div>
 
-            {unacknowledgedUrgent.length > 0 && (
+            {unackWaitCases.length > 0 && (
               <button
                 type="button"
-                onClick={handleAcknowledgeAll}
-                className="min-h-[40px] px-3 py-1.5 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={handleAcknowledgeAllWait}
+                className="min-h-[40px] px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Check className="w-3.5 h-3.5" />
-                รับทราบเคสนี้ ({unacknowledgedUrgent.length})
+                รับทราบ ({unackWaitCases.length})
               </button>
             )}
           </div>
@@ -495,101 +975,450 @@ export function LivePatientMonitor({
             </div>
           </div>
 
-          <div className="p-3 rounded-lg bg-slate-50 border border-slate-200/80">
-            <div className="text-xs text-slate-500">เคสวิกฤตและฉุกเฉิน (T1–T2)</div>
+          <div
+            className={`p-3 rounded-lg border transition-colors ${
+              unackTriage1Cases.length > 0
+                ? 't1-kpi-flash border-2'
+                : counts.t1 > 0
+                  ? 'bg-red-50/80 border-red-300'
+                  : 'bg-slate-50 border-slate-200/80'
+            }`}
+          >
+            <div
+              className={`text-xs font-medium flex items-center justify-between gap-1 ${
+                counts.t1 > 0 ? 'text-red-800 font-bold' : 'text-slate-500'
+              }`}
+            >
+              <span>เคสวิกฤตและฉุกเฉิน (T1–T2)</span>
+              {counts.t1 > 0 && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-black text-red-700 font-mono-tabular">
+                  {unackTriage1Cases.length > 0 && (
+                    <span className="w-2 h-2 rounded-full bg-red-600 animate-ping" />
+                  )}
+                  T1: {counts.t1}
+                </span>
+              )}
+            </div>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-2xl font-bold text-slate-900 font-mono-tabular">
+              <span
+                className={`text-2xl font-bold font-mono-tabular ${
+                  counts.t1 > 0 ? 'text-red-900' : 'text-slate-900'
+                }`}
+              >
                 {counts.t12}
               </span>
-              <span className="text-xs text-slate-600">ติดตามใกล้ชิด</span>
+              <span
+                className={`text-xs font-semibold ${
+                  unackTriage1Cases.length > 0
+                    ? 'text-red-800 font-extrabold'
+                    : counts.t1 > 0
+                      ? 'text-red-700'
+                      : 'text-slate-600'
+                }`}
+              >
+                {unackTriage1Cases.length > 0
+                  ? 'T1 ต้องดูแลทันที!'
+                  : counts.t1 > 0
+                    ? 'เฝ้าระวัง T1'
+                    : 'ติดตามใกล้ชิด'}
+              </span>
             </div>
           </div>
         </div>
       </div>
 
       {/* Filter & Search Toolbar (Touch Friendly >= 44px) */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-lg overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setFilterMode('all')}
-            className={`min-h-[40px] px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              filterMode === 'all'
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            ทั้งหมด ({counts.total})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterMode('alerts')}
-            className={`min-h-[40px] px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              filterMode === 'alerts'
-                ? 'bg-red-600 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            เกินเกณฑ์ ({counts.critical + counts.warning})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterMode('waiting')}
-            className={`min-h-[40px] px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              filterMode === 'waiting'
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            รอพบแพทย์ ({counts.waiting})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterMode('t12')}
-            className={`min-h-[40px] px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              filterMode === 't12'
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Triage 1–2 ({counts.t12})
-          </button>
+      <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4 space-y-3">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-lg overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => setFilterMode('all')}
+              className={`min-h-[40px] px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                filterMode === 'all'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              ทั้งหมด ({counts.total})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode('t1')}
+              className={`min-h-[40px] px-3 py-1.5 text-xs font-bold rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                filterMode === 't1'
+                  ? 'bg-red-700 text-white shadow-sm'
+                  : unackTriage1Cases.length > 0
+                    ? 'bg-red-100 text-red-900 border border-red-400 hover:bg-red-200'
+                    : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {unackTriage1Cases.length > 0 && (
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-85" />
+                  <span
+                    className={`relative inline-flex rounded-full h-2 w-2 ${
+                      filterMode === 't1' ? 'bg-white' : 'bg-red-700'
+                    }`}
+                  />
+                </span>
+              )}
+              <span>Triage 1 ({counts.t1})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode('alerts')}
+              className={`min-h-[40px] px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                filterMode === 'alerts'
+                  ? 'bg-red-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              เกินเกณฑ์ ({counts.critical + counts.warning})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode('waiting')}
+              className={`min-h-[40px] px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                filterMode === 'waiting'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              รอพบแพทย์ ({counts.waiting})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode('t12')}
+              className={`min-h-[40px] px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                filterMode === 't12'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Triage 1–2 ({counts.t12})
+            </button>
+          </div>
+
+          <div className="relative w-full md:w-80">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ค้นหาคิว, เตียง, โซน, อาการ, คลินิก, โรคประจำตัว..."
+              className="w-full min-h-[44px] pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
         </div>
 
-        <div className="relative w-full md:w-72">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="ค้นหาคิว, เตียง, อาการ, คลินิก..."
-            className="w-full min-h-[44px] pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-          />
+        {/* ER Clinical Work Zone Filter Bar */}
+        <div className="pt-2.5 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0">
+            <MapPin className="w-3.5 h-3.5 text-[#0F294A]" />
+            <span>โซนห้องฉุกเฉิน:</span>
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1">
+            <button
+              type="button"
+              onClick={() => setZoneFilter('all')}
+              className={`min-h-[36px] px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                zoneFilter === 'all'
+                  ? 'bg-[#0F294A] text-white border-[#0F294A]'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              ทุกโซน <span className="font-mono-tabular">({counts.total})</span>
+            </button>
+
+            {ER_WORK_ZONE_ORDER.map((zk) => {
+              const meta = ER_WORK_ZONE_META[zk];
+              const count = zoneCounts[zk];
+              const isActive = zoneFilter === zk;
+              return (
+                <button
+                  key={zk}
+                  type="button"
+                  onClick={() => setZoneFilter(isActive ? 'all' : zk)}
+                  className={`min-h-[36px] px-2.5 py-1 text-xs font-medium rounded-lg border inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    isActive
+                      ? meta.activeBtn
+                      : count > 0
+                        ? `${meta.badgeLight} hover:brightness-95`
+                        : 'bg-white text-slate-400 border-slate-200 hover:bg-slate-50 hover:text-slate-600'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      isActive ? 'bg-current opacity-85' : meta.dotColor
+                    }`}
+                  />
+                  <span>{meta.label}</span>
+                  <span className="font-mono-tabular">({count})</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Chronic Disease / NCDs Quick Screening Filter Bar */}
+        <div className="pt-2.5 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0">
+            <Stethoscope className="w-3.5 h-3.5 text-[#0F294A]" />
+            <span>คัดกรองกลุ่มโรคเรื้อรัง (NCDs):</span>
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1">
+            <button
+              type="button"
+              onClick={() => setChronicFilter('all')}
+              className={`min-h-[36px] px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                chronicFilter === 'all'
+                  ? 'bg-[#0F294A] text-white border-[#0F294A]'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              ทุกกลุ่ม
+            </button>
+            <button
+              type="button"
+              onClick={() => setChronicFilter('ncds')}
+              className={`min-h-[36px] px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                chronicFilter === 'ncds'
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100'
+              }`}
+            >
+              NCDs ทั้งหมด <span className="font-mono-tabular">({chronicCounts.ncds})</span>
+            </button>
+
+            {CHRONIC_DISEASE_ORDER.map((tag) => {
+              const meta = CHRONIC_DISEASE_META[tag];
+              const count = chronicCounts.byTag[tag];
+              const isActive = chronicFilter === tag;
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => setChronicFilter(isActive ? 'all' : tag)}
+                  className={`min-h-[36px] px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    isActive
+                      ? meta.activeBtn
+                      : count > 0
+                        ? `${meta.badgeLight} hover:brightness-95`
+                        : 'bg-white text-slate-400 border-slate-200 hover:bg-slate-50 hover:text-slate-600'
+                  }`}
+                >
+                  {meta.filterLabel}{' '}
+                  <span className="font-mono-tabular">({count})</span>
+                </button>
+              );
+            })}
+
+            {(zoneFilter !== 'all' ||
+              flagFilter !== 'all' ||
+              chronicFilter !== 'all' ||
+              filterMode !== 'all' ||
+              searchQuery.trim() !== '') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setZoneFilter('all');
+                  setFlagFilter('all');
+                  setChronicFilter('all');
+                  setFilterMode('all');
+                  setSearchQuery('');
+                }}
+                className="min-h-[36px] px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ml-auto"
+              >
+                <X className="w-3.5 h-3.5" />
+                ล้างตัวกรอง
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Pinned & Special Status Tag Filter Bar */}
+        <div className="pt-2.5 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0">
+            <Pin className="w-3.5 h-3.5 text-amber-600" />
+            <span>ปักหมุด & สถานะพิเศษ:</span>
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1">
+            <button
+              type="button"
+              onClick={() => setFlagFilter(flagFilter === 'pinned' ? 'all' : 'pinned')}
+              className={`min-h-[36px] px-2.5 py-1 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                flagFilter === 'pinned'
+                  ? 'bg-amber-500 text-slate-950 border-amber-600'
+                  : flagCounts.pinned > 0
+                    ? 'bg-amber-50 text-amber-950 border-amber-300 hover:bg-amber-100'
+                    : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <Pin className="w-3 h-3" />
+              <span>ปักหมุด</span>
+              <span className="font-mono-tabular">({flagCounts.pinned})</span>
+            </button>
+
+            {PATIENT_SPECIAL_STATUS_ORDER.map((st) => {
+              const meta = PATIENT_SPECIAL_STATUS_META[st];
+              const count = flagCounts.byTag[st];
+              const isActive = flagFilter === st;
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setFlagFilter(isActive ? 'all' : st)}
+                  className={`min-h-[36px] px-2.5 py-1 text-xs font-medium rounded-lg border inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    isActive
+                      ? meta.activeBtn
+                      : count > 0
+                        ? `${meta.badgeLight} hover:brightness-95`
+                        : 'bg-white text-slate-400 border-slate-200 hover:bg-slate-50 hover:text-slate-600'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      isActive ? 'bg-current opacity-85' : meta.dotClass
+                    }`}
+                  />
+                  <span>{meta.shortLabel}</span>
+                  <span className="font-mono-tabular">({count})</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
+      {/* Shift Handover Notes Panel */}
+      {onSaveHandoverNote && onAcknowledgeHandoverNote && onDeleteHandoverNote && (
+        <ShiftHandoverPanel
+          notes={handoverNotes}
+          canAcknowledge={canAcknowledgeHandover}
+          canDelete={canDeleteHandover}
+          onOpenAddModal={(queueCode = '') => {
+            setHandoverPatientCode(queueCode);
+            setHandoverModalOpen(true);
+          }}
+          onAcknowledgeNote={onAcknowledgeHandoverNote}
+          onDeleteNote={onDeleteHandoverNote}
+        />
+      )}
+
+      {/* Daily Refer Out Log Panel */}
+      {onSaveReferLog && onUpdateReferLogStatus && onDeleteReferLog && (
+        <DailyReferLogPanel
+          logs={referLogs}
+          canUpdateStatus={canUpdateReferLog}
+          canDelete={canDeleteReferLog}
+          onOpenAddModal={() => {
+            setReferLogPatient(null);
+            setReferLogModalOpen(true);
+          }}
+          onUpdateStatus={onUpdateReferLogStatus}
+          onDeleteLog={onDeleteReferLog}
+        />
+      )}
+
       {/* Patient Status List (Mobile Card Rows + Tablet/Desktop Scannable Grid) */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="bg-[#0F294A] text-white px-4 py-3 flex items-center justify-between">
+      <div
+        className={`rounded-xl overflow-hidden transition-colors ${
+          unackTriage1Cases.length > 0
+            ? 'border-2 t1-board-frame-flash'
+            : lowLightMode
+              ? 'border bg-slate-950 border-slate-700'
+              : 'border bg-white border-slate-200'
+        } ${lowLightMode ? 'bg-slate-950' : 'bg-white'}`}
+      >
+        <div
+          className={`px-4 py-3 flex flex-wrap items-center justify-between gap-2 ${
+            lowLightMode
+              ? 'bg-slate-900 text-white border-b border-slate-700'
+              : 'bg-[#0F294A] text-white'
+          }`}
+        >
           <div className="text-sm font-semibold">
             กระดานติดตามผู้ป่วยอัตโนมัติ (เรียงตามความเร่งด่วน)
           </div>
-          <div className="text-xs text-slate-200 font-mono-tabular">
-            แสดง {filtered.length} ราย
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setLowLightMode((prev) => !prev)}
+              aria-pressed={lowLightMode}
+              className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                lowLightMode
+                  ? 'bg-amber-400 text-slate-950 border-amber-500 hover:bg-amber-300'
+                  : 'bg-white/10 text-white border-white/25 hover:bg-white/20'
+              }`}
+            >
+              {lowLightMode ? (
+                <Sun className="w-3.5 h-3.5" />
+              ) : (
+                <Moon className="w-3.5 h-3.5" />
+              )}
+              <span>{lowLightMode ? 'โหมดแสงปกติ' : 'โหมดแสงน้อย ER'}</span>
+            </button>
+            <div className="text-xs text-slate-200 font-mono-tabular whitespace-nowrap">
+              แสดง {filtered.length} ราย
+            </div>
           </div>
         </div>
 
+        {/* High-Contrast Triage Legend Strip */}
+        <div
+          className={`px-4 py-2 border-b ${
+            lowLightMode
+              ? 'bg-slate-900/90 border-slate-800'
+              : 'bg-slate-50 border-slate-200'
+          }`}
+        >
+          <TriageLegendBar inverted={lowLightMode} />
+        </div>
+
         {filtered.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">
+          <div
+            className={`p-8 text-center text-sm ${
+              lowLightMode ? 'text-slate-400' : 'text-slate-500'
+            }`}
+          >
             ไม่พบรายการผู้ป่วยตามเงื่อนไขที่เลือก
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div
+            className={`divide-y ${
+              lowLightMode ? 'divide-slate-800' : 'divide-slate-100'
+            }`}
+          >
             {filtered.map((item) => {
               const p = item.patient;
-              const tMeta = TRIAGE_META[p.triageLevel];
+              const isT1 = p.triageLevel === 1;
+              const isT1Unack = isT1 && !acknowledgedKeys.has(`${p.id}:T1`);
               const isCrit = item.alertLevel === 'critical';
               const isWarn = item.alertLevel === 'warning';
+
+              const rowBg = isT1Unack
+                ? lowLightMode
+                  ? 't1-row-flash-dark'
+                  : 't1-row-flash-light'
+                : isT1
+                  ? lowLightMode
+                    ? 'bg-red-950/75 hover:bg-red-950/90 ring-2 ring-inset ring-red-400/80'
+                    : 'bg-red-50/90 hover:bg-red-100/80 ring-2 ring-inset ring-red-600/75'
+                  : lowLightMode
+                    ? isCrit
+                      ? 'bg-red-950/60 hover:bg-red-950/80'
+                      : isWarn
+                        ? 'bg-amber-950/40 hover:bg-amber-950/60'
+                        : 'bg-slate-950 hover:bg-slate-900'
+                    : isCrit
+                      ? 'bg-red-50/50 hover:bg-red-50/80 active:bg-red-100/70'
+                      : isWarn
+                        ? 'bg-amber-50/40 hover:bg-amber-50/70 active:bg-amber-100/60'
+                        : 'hover:bg-slate-50 active:bg-slate-100';
 
               return (
                 <div
@@ -603,41 +1432,205 @@ export function LivePatientMonitor({
                       setSelectedEval(item);
                     }
                   }}
-                  className={`w-full text-left px-4 py-3.5 transition-colors hover:bg-slate-50 active:bg-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3 cursor-pointer ${
-                    isCrit ? 'bg-red-50/40' : isWarn ? 'bg-amber-50/30' : ''
-                  }`}
+                  className={`w-full text-left px-4 py-3.5 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-3 cursor-pointer ${rowBg}`}
                 >
-                  <div className="flex items-start gap-3 min-w-0">
-                    <span
-                      className={`px-2.5 py-1 rounded-md text-xs font-bold font-mono-tabular shrink-0 ${tMeta.badgeBg}`}
-                    >
-                      T{p.triageLevel}
-                    </span>
+                  <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+                    <TriageBadge
+                      level={p.triageLevel}
+                      variant="stack"
+                      flash={isT1Unack ? 'urgent' : isT1 ? 'calm' : 'none'}
+                    />
 
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                        <span className="font-bold text-slate-900 text-sm font-mono-tabular">
+                        {isT1Unack && (
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-red-700 text-white text-[11px] font-black whitespace-nowrap shadow-xs">
+                            <span className="relative flex h-2 w-2">
+                              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-90" />
+                              <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-300" />
+                            </span>
+                            วิกฤต T1 · ต้องดูแลทันที
+                          </span>
+                        )}
+                        {isT1 && !isT1Unack && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold whitespace-nowrap ${
+                              lowLightMode
+                                ? 'bg-red-800/90 text-red-100 border border-red-400/70'
+                                : 'bg-red-100 text-red-900 border border-red-400'
+                            }`}
+                          >
+                            <Check className="w-3 h-3" />
+                            รับทราบ T1 แล้ว
+                          </span>
+                        )}
+                        {patientFlags[p.id]?.pinned && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-bold whitespace-nowrap">
+                            <Pin className="w-2.5 h-2.5" />
+                            ปักหมุด
+                          </span>
+                        )}
+                        <span
+                          className={`font-bold text-sm font-mono-tabular ${
+                            lowLightMode ? 'text-white' : 'text-slate-900'
+                          }`}
+                        >
                           {p.queueCode}
                         </span>
-                        <span className="text-sm font-semibold text-slate-800">
+                        <span
+                          className={`text-sm font-semibold ${
+                            lowLightMode ? 'text-slate-100' : 'text-slate-800'
+                          }`}
+                        >
                           {p.maskedLabel}
                         </span>
-                        <span className="text-xs text-slate-500">
+                        <span
+                          className={`text-xs ${
+                            lowLightMode ? 'text-slate-300' : 'text-slate-500'
+                          }`}
+                        >
                           {p.sex} · {p.age} ปี · {p.bedLabel} ({p.zone})
                         </span>
                       </div>
 
-                      <p className="text-sm text-slate-700 mt-1 line-clamp-1">
+                      <p
+                        className={`text-sm mt-1 line-clamp-1 ${
+                          lowLightMode ? 'text-slate-200' : 'text-slate-700'
+                        }`}
+                      >
                         {p.chiefComplaint}
                       </p>
 
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 mt-1">
+                      <div
+                        className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs mt-1 ${
+                          lowLightMode ? 'text-slate-400' : 'text-slate-500'
+                        }`}
+                      >
                         <span>{p.clinic}</span>
                         <span aria-hidden="true">·</span>
-                        <span className="font-medium text-slate-700">{p.stage}</span>
+                        <span
+                          className={`font-medium ${
+                            lowLightMode ? 'text-slate-200' : 'text-slate-700'
+                          }`}
+                        >
+                          {p.stage}
+                        </span>
                         <span aria-hidden="true">·</span>
                         <span>ที่มา: {p.source === 'hosxp' ? 'HOSxP' : p.source.toUpperCase()}</span>
                       </div>
+
+                      {(() => {
+                        const primaryZoneKey = getPrimaryClinicalZoneKey(p);
+                        const primaryZoneMeta = ER_WORK_ZONE_META[primaryZoneKey];
+                        const isPeds = isPediatricPatient(p);
+                        const tags = chronicTagsMap.get(p.id) ?? [];
+                        return (
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-semibold leading-tight whitespace-nowrap ${
+                                lowLightMode
+                                  ? primaryZoneMeta.badgeDark
+                                  : primaryZoneMeta.badgeLight
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${primaryZoneMeta.dotColor}`}
+                              />
+                              {primaryZoneMeta.shortLabel}
+                            </span>
+                            {isPeds && (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-semibold leading-tight whitespace-nowrap ${
+                                  lowLightMode
+                                    ? ER_WORK_ZONE_META.pediatric.badgeDark
+                                    : ER_WORK_ZONE_META.pediatric.badgeLight
+                                }`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${ER_WORK_ZONE_META.pediatric.dotColor}`}
+                                />
+                                ผู้ป่วยเด็ก
+                              </span>
+                            )}
+                            {tags.map((tag) => {
+                              const meta = CHRONIC_DISEASE_META[tag];
+                              return (
+                                <span
+                                  key={tag}
+                                  title={meta.fullLabel}
+                                  className={`px-2 py-0.5 rounded border text-[11px] font-semibold leading-tight whitespace-nowrap ${
+                                    lowLightMode ? meta.badgeDark : meta.badgeLight
+                                  }`}
+                                >
+                                  {meta.shortLabel}
+                                </span>
+                              );
+                            })}
+                            {(patientFlags[p.id]?.statusTags ?? []).map((st) => {
+                              const meta = PATIENT_SPECIAL_STATUS_META[st];
+                              if (!meta) return null;
+                              return (
+                                <span
+                                  key={st}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-bold leading-tight whitespace-nowrap ${
+                                    lowLightMode ? meta.badgeDark : meta.badgeLight
+                                  }`}
+                                >
+                                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotClass}`} />
+                                  {meta.shortLabel}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
+
+                      {editingTagsPatientId === p.id && onTogglePatientStatusTag && (
+                        <div
+                          className={`mt-2 p-2 rounded-lg border flex flex-wrap items-center gap-1.5 ${
+                            lowLightMode
+                              ? 'bg-slate-900 border-slate-700'
+                              : 'bg-slate-50 border-slate-200'
+                          }`}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <span
+                            className={`text-[11px] font-semibold mr-1 ${
+                              lowLightMode ? 'text-slate-300' : 'text-slate-600'
+                            }`}
+                          >
+                            แตะเพื่อระบุสถานะ:
+                          </span>
+                          {PATIENT_SPECIAL_STATUS_ORDER.map((st) => {
+                            const meta = PATIENT_SPECIAL_STATUS_META[st];
+                            const selected = (patientFlags[p.id]?.statusTags ?? []).includes(st);
+                            return (
+                              <button
+                                key={st}
+                                type="button"
+                                onClick={() => onTogglePatientStatusTag(p.id, st)}
+                                className={`min-h-[30px] px-2 py-0.5 rounded border text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                                  selected
+                                    ? meta.activeBtn
+                                    : lowLightMode
+                                      ? 'bg-slate-800 text-slate-200 border-slate-600 hover:bg-slate-700'
+                                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                                }`}
+                              >
+                                {selected ? '✓ ' : '+ '}
+                                {st}
+                              </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            onClick={() => setEditingTagsPatientId(null)}
+                            className="min-h-[30px] px-2 py-0.5 rounded text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer ml-auto"
+                          >
+                            ปิด
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -645,24 +1638,40 @@ export function LivePatientMonitor({
                   <div className="flex flex-wrap sm:flex-nowrap items-center justify-between lg:justify-end gap-2.5 shrink-0 pt-1 lg:pt-0">
                     <div className="flex items-center gap-4 text-xs">
                       <div>
-                        <div className="text-slate-400">รอแพทย์</div>
+                        <div className={lowLightMode ? 'text-slate-400' : 'text-slate-400'}>
+                          รอแพทย์
+                        </div>
                         <div
                           className={`font-bold font-mono-tabular ${
-                            item.waitExceeded ? 'text-red-700' : 'text-slate-800'
+                            item.waitExceeded
+                              ? lowLightMode
+                                ? 'text-red-300'
+                                : 'text-red-700'
+                              : lowLightMode
+                                ? 'text-slate-100'
+                                : 'text-slate-800'
                           }`}
                         >
                           {formatDurationThai(item.waitDoctorMin)}
                         </div>
                       </div>
                       <div>
-                        <div className="text-slate-400">อยู่ใน ER</div>
+                        <div className={lowLightMode ? 'text-slate-400' : 'text-slate-400'}>
+                          อยู่ใน ER
+                        </div>
                         <div
                           className={`font-bold font-mono-tabular ${
                             item.losCritical6h
-                              ? 'text-red-700'
+                              ? lowLightMode
+                                ? 'text-red-300'
+                                : 'text-red-700'
                               : item.losWarning4h
-                                ? 'text-amber-700'
-                                : 'text-slate-900'
+                                ? lowLightMode
+                                  ? 'text-amber-300'
+                                  : 'text-amber-700'
+                                : lowLightMode
+                                  ? 'text-white'
+                                  : 'text-slate-900'
                           }`}
                         >
                           {formatDurationThai(item.losMin)}
@@ -671,12 +1680,18 @@ export function LivePatientMonitor({
                     </div>
 
                     <div
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap border ${
                         isCrit
-                          ? 'bg-red-100 text-red-800'
+                          ? lowLightMode
+                            ? 'bg-red-700 text-white border-red-400'
+                            : 'bg-red-100 text-red-900 border-red-300'
                           : isWarn
-                            ? 'bg-amber-100 text-amber-900'
-                            : 'bg-emerald-50 text-emerald-800'
+                            ? lowLightMode
+                              ? 'bg-amber-400 text-slate-950 border-amber-200'
+                              : 'bg-amber-100 text-amber-950 border-amber-300'
+                            : lowLightMode
+                              ? 'bg-emerald-900/80 text-emerald-200 border-emerald-700'
+                              : 'bg-emerald-50 text-emerald-900 border-emerald-200'
                       }`}
                     >
                       {isCrit ? (
@@ -689,19 +1704,115 @@ export function LivePatientMonitor({
                       <span>{item.alertReason}</span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setWristbandPatient(p);
-                        setWristbandOpen(true);
-                      }}
-                      title={`พิมพ์สติ๊กเกอร์สายรัดข้อมือ ${p.queueCode}`}
-                      className="min-h-[38px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <Barcode className="w-3.5 h-3.5 text-[#0F294A]" />
-                      <span className="hidden sm:inline">สายรัดข้อมือ</span>
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isT1Unack && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleAcknowledgeTriage1(p.id);
+                          }}
+                          className="min-h-[38px] px-2.5 py-1 rounded-lg bg-red-700 hover:bg-red-800 border-2 border-white text-white text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer shadow-md"
+                        >
+                          <Check className="w-3.5 h-3.5 stroke-[3]" />
+                          รับทราบ T1
+                        </button>
+                      )}
+                      {onTogglePatientPin && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onTogglePatientPin(p.id);
+                          }}
+                          title={
+                            patientFlags[p.id]?.pinned
+                              ? `ยกเลิกปักหมุด ${p.queueCode}`
+                              : `ปักหมุดเคสสำคัญ ${p.queueCode}`
+                          }
+                          aria-pressed={Boolean(patientFlags[p.id]?.pinned)}
+                          className={`min-h-[38px] min-w-[38px] px-2 py-1 rounded-lg border text-xs font-medium inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                            patientFlags[p.id]?.pinned
+                              ? 'border-amber-500 bg-amber-400 text-slate-950 hover:bg-amber-300'
+                              : lowLightMode
+                                ? 'border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-200'
+                                : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+
+                      {onTogglePatientStatusTag && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingTagsPatientId((prev) => (prev === p.id ? null : p.id));
+                          }}
+                          title={`ระบุสถานะพิเศษ เช่น รอผลแล็บ / รอเอ็กซเรย์ / เตรียม admit`}
+                          className={`min-h-[38px] px-2 py-1 rounded-lg border text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                            editingTagsPatientId === p.id || (patientFlags[p.id]?.statusTags.length ?? 0) > 0
+                              ? lowLightMode
+                                ? 'border-cyan-500 bg-cyan-900/70 text-cyan-100'
+                                : 'border-cyan-600/60 bg-cyan-50 text-cyan-950'
+                              : lowLightMode
+                                ? 'border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-200'
+                                : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          <Tag className="w-3.5 h-3.5 shrink-0" />
+                          <span className="hidden xl:inline">สถานะพิเศษ</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleQuickCopyRefer(item);
+                        }}
+                        title={`คัดลอกสรุปส่งต่อ (Refer) ${p.queueCode} สำหรับ LINE`}
+                        className={`min-h-[38px] px-2.5 py-1 rounded-lg border text-xs font-medium flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                          copiedPatientId === p.id
+                            ? 'border-emerald-700 bg-emerald-700 text-white'
+                            : lowLightMode
+                              ? 'border-emerald-600/80 bg-emerald-950/70 hover:bg-emerald-900 text-emerald-200'
+                              : 'border-emerald-600/60 bg-emerald-50 hover:bg-emerald-100 text-emerald-900'
+                        }`}
+                      >
+                        {copiedPatientId === p.id ? (
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span className="hidden sm:inline">
+                          {copiedPatientId === p.id ? 'คัดลอกแล้ว' : 'คัดลอก Refer'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setWristbandPatient(p);
+                          setWristbandOpen(true);
+                        }}
+                        title={`พิมพ์สติ๊กเกอร์สายรัดข้อมือ ${p.queueCode}`}
+                        className={`min-h-[38px] px-2.5 py-1 rounded-lg border text-xs font-medium flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                          lowLightMode
+                            ? 'border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-100'
+                            : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        <Barcode
+                          className={`w-3.5 h-3.5 ${
+                            lowLightMode ? 'text-blue-300' : 'text-[#0F294A]'
+                          }`}
+                        />
+                        <span className="hidden sm:inline">สายรัดข้อมือ</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -721,10 +1832,24 @@ export function LivePatientMonitor({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="w-10 h-1.5 bg-slate-300 rounded-full mx-auto my-2.5 sm:hidden" />
-            <div className="bg-[#0F294A] text-white px-5 py-4 flex items-center justify-between">
+            <div
+              className={`text-white px-5 py-4 flex items-center justify-between ${
+                selectedEval.patient.triageLevel === 1 &&
+                !acknowledgedKeys.has(`${selectedEval.patient.id}:T1`)
+                  ? 't1-banner-flash'
+                  : selectedEval.patient.triageLevel === 1
+                    ? 'bg-red-900'
+                    : 'bg-[#0F294A]'
+              }`}
+            >
               <div>
-                <div className="text-xs text-slate-300 font-mono-tabular">
-                  {selectedEval.patient.queueCode} · {selectedEval.patient.bedLabel}
+                <div className="text-xs text-white/85 font-mono-tabular flex items-center gap-1.5">
+                  {selectedEval.patient.triageLevel === 1 && (
+                    <Siren className="w-3.5 h-3.5 t1-siren-icon" />
+                  )}
+                  <span>
+                    {selectedEval.patient.queueCode} · {selectedEval.patient.bedLabel}
+                  </span>
                 </div>
                 <h3 className="text-base font-bold mt-0.5">
                   {selectedEval.patient.maskedLabel} ({selectedEval.patient.sex} {selectedEval.patient.age} ปี)
@@ -741,6 +1866,24 @@ export function LivePatientMonitor({
             </div>
 
             <div className="p-5 space-y-4 text-sm">
+              {selectedEval.patient.triageLevel === 1 &&
+                !acknowledgedKeys.has(`${selectedEval.patient.id}:T1`) && (
+                  <div className="p-3 rounded-lg bg-red-50 border-2 border-red-600 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-red-900">
+                      <Siren className="w-4 h-4 text-red-700 shrink-0 t1-siren-icon" />
+                      <span>เคสวิกฤต Triage 1 — เสียงแจ้งเตือนกำลังทำงานอัตโนมัติ</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAcknowledgeTriage1(selectedEval.patient.id)}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5 stroke-[3]" />
+                      รับทราบเคสนี้ (หยุดเสียง)
+                    </button>
+                  </div>
+                )}
+
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
                   <div className="text-xs text-slate-500 flex items-center gap-1">
@@ -761,17 +1904,49 @@ export function LivePatientMonitor({
               </div>
 
               <div className="space-y-2 border-t border-slate-100 pt-3">
-                <div className="flex justify-between">
+                <div className="flex items-center justify-between">
                   <span className="text-slate-500">ระดับความเร่งด่วน</span>
-                  <span className={`font-bold ${TRIAGE_META[selectedEval.patient.triageLevel].colorClass}`}>
-                    {TRIAGE_META[selectedEval.patient.triageLevel].name}
-                  </span>
+                  <TriageBadge
+                    level={selectedEval.patient.triageLevel}
+                    variant="inline"
+                    flash={
+                      selectedEval.patient.triageLevel === 1
+                        ? acknowledgedKeys.has(`${selectedEval.patient.id}:T1`)
+                          ? 'calm'
+                          : 'urgent'
+                        : 'none'
+                    }
+                  />
                 </div>
-                <div className="flex justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-500">โซน / สถานะปัจจุบัน</span>
-                  <span className="font-semibold text-slate-900">
-                    {selectedEval.patient.zone} · {selectedEval.patient.stage}
-                  </span>
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    {(() => {
+                      const zKey = getPrimaryClinicalZoneKey(selectedEval.patient);
+                      const zMeta = ER_WORK_ZONE_META[zKey];
+                      return (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-semibold whitespace-nowrap ${zMeta.badgeLight}`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${zMeta.dotColor}`} />
+                          {zMeta.shortLabel}
+                        </span>
+                      );
+                    })()}
+                    {isPediatricPatient(selectedEval.patient) && (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-semibold whitespace-nowrap ${ER_WORK_ZONE_META.pediatric.badgeLight}`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${ER_WORK_ZONE_META.pediatric.dotColor}`}
+                        />
+                        ผู้ป่วยเด็ก
+                      </span>
+                    )}
+                    <span className="font-semibold text-slate-900">
+                      {selectedEval.patient.zone} · {selectedEval.patient.stage}
+                    </span>
+                  </div>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">แผนกคลินิก</span>
@@ -789,6 +1964,89 @@ export function LivePatientMonitor({
                     {selectedEval.patient.chiefComplaint}
                   </div>
                 </div>
+                {(() => {
+                  const tags = getPatientChronicTags(selectedEval.patient);
+                  return (
+                    <div className="pt-1">
+                      <div className="text-slate-500 text-xs mb-1">
+                        กลุ่มโรคเรื้อรัง / NCDs
+                      </div>
+                      {tags.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {tags.map((tag) => {
+                            const meta = CHRONIC_DISEASE_META[tag];
+                            return (
+                              <span
+                                key={tag}
+                                className={`px-2.5 py-1 rounded-md border text-xs font-semibold ${meta.badgeLight}`}
+                              >
+                                {meta.fullLabel}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="text-xs text-slate-500">
+                          {formatChronicTagsThai(tags)}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {(onTogglePatientPin || onTogglePatientStatusTag) && (
+                  <div className="pt-2 border-t border-slate-100 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500 text-xs font-medium">
+                        ปักหมุด & สถานะพิเศษติดตามการรักษา
+                      </span>
+                      {onTogglePatientPin && (
+                        <button
+                          type="button"
+                          onClick={() => onTogglePatientPin(selectedEval.patient.id)}
+                          className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                            patientFlags[selectedEval.patient.id]?.pinned
+                              ? 'bg-amber-400 border-amber-500 text-slate-950'
+                              : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                          {patientFlags[selectedEval.patient.id]?.pinned
+                            ? 'ปักหมุดอยู่ (กดยกเลิก)'
+                            : 'ปักหมุดเคสนี้'}
+                        </button>
+                      )}
+                    </div>
+
+                    {onTogglePatientStatusTag && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {PATIENT_SPECIAL_STATUS_ORDER.map((st) => {
+                          const meta = PATIENT_SPECIAL_STATUS_META[st];
+                          const active = (
+                            patientFlags[selectedEval.patient.id]?.statusTags ?? []
+                          ).includes(st);
+                          return (
+                            <button
+                              key={st}
+                              type="button"
+                              onClick={() =>
+                                onTogglePatientStatusTag(selectedEval.patient.id, st)
+                              }
+                              className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                                active
+                                  ? meta.activeBtn
+                                  : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                              }`}
+                            >
+                              {active ? '✓ ' : '+ '}
+                              {st}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div
@@ -804,22 +2062,122 @@ export function LivePatientMonitor({
                 <span>ระบบติดตามอัตโนมัติ: {selectedEval.alertReason}</span>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const target = selectedEval.patient;
-                  setSelectedEval(null);
-                  setWristbandPatient(target);
-                  setWristbandOpen(true);
-                }}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-lg bg-[#0F294A] hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Printer className="w-4 h-4" />
-                พิมพ์สติ๊กเกอร์บาร์โค้ดสายรัดข้อมือ ({selectedEval.patient.queueCode})
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleQuickCopyRefer(selectedEval)}
+                  className={`min-h-[44px] px-3.5 py-2.5 rounded-lg text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                    copiedPatientId === selectedEval.patient.id
+                      ? 'bg-emerald-900'
+                      : 'bg-emerald-700 hover:bg-emerald-800'
+                  }`}
+                >
+                  {copiedPatientId === selectedEval.patient.id ? (
+                    <>
+                      <Check className="w-4 h-4" />
+                      คัดลอกสรุปแล้ว!
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4" />
+                      คัดลอกสรุปส่งต่อ (LINE)
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = selectedEval;
+                    setSelectedEval(null);
+                    setReferModalEval(target);
+                  }}
+                  className="min-h-[44px] px-3.5 py-2.5 rounded-lg border border-emerald-700 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Send className="w-4 h-4" />
+                  เติมข้อมูลก่อนส่งต่อ Refer
+                </button>
+              </div>
+
+              {onSaveReferLog && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = selectedEval.patient;
+                    setSelectedEval(null);
+                    setReferLogPatient(target);
+                    setReferLogModalOpen(true);
+                  }}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-lg border border-emerald-700 bg-white hover:bg-emerald-50 text-emerald-900 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Ambulance className="w-4 h-4 text-emerald-700" />
+                  บันทึกประวัติส่งต่อโรงพยาบาลแม่ข่ายเคสนี้
+                </button>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {onSaveHandoverNote && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const code = selectedEval.patient.queueCode;
+                      setSelectedEval(null);
+                      setHandoverPatientCode(code);
+                      setHandoverModalOpen(true);
+                    }}
+                    className="min-h-[44px] px-4 py-2.5 rounded-lg border border-amber-500 bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <ClipboardPen className="w-4 h-4" />
+                    จดโน้ตส่งเวรเคสนี้
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = selectedEval.patient;
+                    setSelectedEval(null);
+                    setWristbandPatient(target);
+                    setWristbandOpen(true);
+                  }}
+                  className={`${onSaveHandoverNote ? '' : 'sm:col-span-2'} min-h-[44px] px-4 py-2.5 rounded-lg bg-[#0F294A] hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer`}
+                >
+                  <Printer className="w-4 h-4" />
+                  พิมพ์สายรัดข้อมือ ({selectedEval.patient.queueCode})
+                </button>
+              </div>
             </div>
           </div>
         </div>
+      )}
+
+      {handoverModalOpen && onSaveHandoverNote && (
+        <ShiftHandoverModal
+          patients={patients}
+          initialQueueCode={handoverPatientCode}
+          defaultAuthorName={defaultHandoverAuthor}
+          canPersistCloud={canSyncFirestore}
+          onSaveNote={onSaveHandoverNote}
+          onClose={() => setHandoverModalOpen(false)}
+        />
+      )}
+
+      {referLogModalOpen && onSaveReferLog && (
+        <DailyReferLogModal
+          patients={patients}
+          initialPatient={referLogPatient}
+          defaultAuthorName={defaultHandoverAuthor}
+          canPersistCloud={canSyncFirestore}
+          onSaveLog={onSaveReferLog}
+          onClose={() => setReferLogModalOpen(false)}
+        />
+      )}
+
+      {referModalEval && (
+        <ReferSummaryModal
+          evalItem={referModalEval}
+          targets={targets}
+          currentShiftDoctor={currentShiftDoctor}
+          onClose={() => setReferModalEval(null)}
+        />
       )}
 
       {wristbandOpen && (

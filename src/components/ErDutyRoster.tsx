@@ -28,17 +28,21 @@ import {
   DoctorAlertEvent,
   ErActivePatient,
   ErTargetConfig,
+  ErVisitRecord,
   MonthlySummaryMetrics,
   ShiftAssignment,
   ShiftKey,
 } from '../types/er';
 import { playErAlertTone } from '../utils/audioAlert';
 import { evaluateActivePatientStatus } from '../utils/erAnalytics';
+import { SectionNurseShiftWorkload } from './ErCharts';
 
 interface ErDutyRosterProps {
   monthKey: string;
   summary: MonthlySummaryMetrics;
   rosters: DailyDutyRoster[];
+  monthVisits?: ErVisitRecord[];
+  selectedDay?: number | null;
   onChangeRosters: (next: DailyDutyRoster[]) => void;
   onSaveRosterToCloud: (next: DailyDutyRoster[]) => Promise<void>;
   canPersistCloud: boolean;
@@ -58,6 +62,8 @@ export function ErDutyRoster({
   monthKey,
   summary,
   rosters,
+  monthVisits,
+  selectedDay = null,
   onChangeRosters,
   onSaveRosterToCloud,
   canPersistCloud,
@@ -592,42 +598,59 @@ export function ErDutyRoster({
 
       {/* SubTab 2: Staff Workload Summary */}
       {subTab === 'workload' && (
-        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="bg-[#0F294A] text-white px-4 py-2.5 text-sm font-semibold">
-            สรุปจำนวนเวรรายบุคคล · {summary.thaiMonthLabel}
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse text-left">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                <tr>
-                  <th className="py-2.5 px-4 font-semibold">ชื่อ-สกุล</th>
-                  <th className="py-2.5 px-4 font-semibold">ตำแหน่ง</th>
-                  <th className="py-2.5 px-4 font-semibold text-right">เวรเช้า</th>
-                  <th className="py-2.5 px-4 font-semibold text-right">เวรบ่าย</th>
-                  <th className="py-2.5 px-4 font-semibold text-right">เวรดึก</th>
-                  <th className="py-2.5 px-4 font-semibold text-right">รวมเวรทั้งหมด</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {workloadStats.map((w) => {
-                  const total = w.morning + w.afternoon + w.night;
-                  return (
-                    <tr key={w.name} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-4 font-semibold text-slate-900">{w.name}</td>
-                      <td className="py-2.5 px-4 text-slate-600">{w.position}</td>
-                      <td className="py-2.5 px-4 text-right font-mono-tabular">{w.morning}</td>
-                      <td className="py-2.5 px-4 text-right font-mono-tabular">{w.afternoon}</td>
-                      <td className="py-2.5 px-4 text-right font-mono-tabular">{w.night}</td>
-                      <td className="py-2.5 px-4 text-right font-mono-tabular font-bold text-[#0F294A]">
-                        {total} เวร
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
+        <div className="space-y-4">
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="bg-[#0F294A] text-white px-4 py-2.5 text-sm font-semibold">
+              แผนภูมิภาระงานและสัดส่วนผู้ป่วยที่พยาบาลคัดกรอง (Triage) และดูแลต่อเวร · {summary.thaiMonthLabel}
+            </div>
+            <div className="p-4">
+              <SectionNurseShiftWorkload
+                summary={summary}
+                monthVisits={monthVisits}
+                rosters={rosters}
+                selectedDay={selectedDay}
+                compact
+              />
+            </div>
+          </section>
+
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="bg-[#0F294A] text-white px-4 py-2.5 text-sm font-semibold">
+              สรุปจำนวนเวรรายบุคคล · {summary.thaiMonthLabel}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th className="py-2.5 px-4 font-semibold">ชื่อ-สกุล</th>
+                    <th className="py-2.5 px-4 font-semibold">ตำแหน่ง</th>
+                    <th className="py-2.5 px-4 font-semibold text-right">เวรเช้า</th>
+                    <th className="py-2.5 px-4 font-semibold text-right">เวรบ่าย</th>
+                    <th className="py-2.5 px-4 font-semibold text-right">เวรดึก</th>
+                    <th className="py-2.5 px-4 font-semibold text-right">รวมเวรทั้งหมด</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {workloadStats.map((w) => {
+                    const total = w.morning + w.afternoon + w.night;
+                    return (
+                      <tr key={w.name} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-4 font-semibold text-slate-900">{w.name}</td>
+                        <td className="py-2.5 px-4 text-slate-600">{w.position}</td>
+                        <td className="py-2.5 px-4 text-right font-mono-tabular">{w.morning}</td>
+                        <td className="py-2.5 px-4 text-right font-mono-tabular">{w.afternoon}</td>
+                        <td className="py-2.5 px-4 text-right font-mono-tabular">{w.night}</td>
+                        <td className="py-2.5 px-4 text-right font-mono-tabular font-bold text-[#0F294A]">
+                          {total} เวร
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
       )}
 
       {/* SubTab 3: ER Doctor Alert Log */}
