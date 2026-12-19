@@ -18,6 +18,7 @@ import {
 import {
   Activity,
   BarChart3,
+  BookOpen,
   CalendarRange,
   ChevronLeft,
   ChevronRight,
@@ -56,6 +57,7 @@ import { LivePatientMonitor } from './components/LivePatientMonitor';
 import { MonthlyMeetingReport } from './components/MonthlyMeetingReport';
 import { MultiMonthOverview } from './components/MultiMonthOverview';
 import { SettingsAndDataHub } from './components/SettingsAndDataModal';
+import { HospitalAdoptionGuide } from './components/HospitalAdoptionGuide';
 import { SectionTraumaRoadAccident } from './components/TraumaRoadAnalytics';
 import {
   AVAILABLE_MONTHS,
@@ -88,6 +90,7 @@ import {
   HandoverCategory,
   HandoverPriority,
   PatientFlagEntry,
+  PatientNeuroAssessment,
   PatientSpecialStatusTag,
   ReferLogStatus,
   ShiftHandoverNote,
@@ -95,6 +98,7 @@ import {
   UserRole,
 } from './types/er';
 import type { SaveReferLogInput } from './components/DailyReferLogModal';
+import type { SaveNeuroAssessmentInput } from './components/QuickNeuroModal';
 import { playErAlertTone } from './utils/audioAlert';
 import {
   computeSummaryMetrics,
@@ -109,7 +113,8 @@ type MainView =
   | 'roster'
   | 'multimonth'
   | 'report'
-  | 'settings';
+  | 'settings'
+  | 'guide';
 
 const NAV_SECTIONS: { num: number | string; id: string; label: string }[] = [
   { num: 1, id: 'sec-1', label: 'KPI Summary' },
@@ -217,6 +222,28 @@ export default function App() {
       // Ignore storage quota issues
     }
   }, [localPatientFlags]);
+
+  const [cloudNeuroMap, setCloudNeuroMap] = useState<Record<string, PatientNeuroAssessment>>({});
+  const [localNeuroMap, setLocalNeuroMap] = useState<Record<string, PatientNeuroAssessment>>(() => {
+    try {
+      const raw = localStorage.getItem('donphut_er_neuro_assessments');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, PatientNeuroAssessment>;
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // Ignore invalid localStorage payload
+    }
+    return {};
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('donphut_er_neuro_assessments', JSON.stringify(localNeuroMap));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [localNeuroMap]);
 
   const [seedActivePatients] = useState<ErActivePatient[]>(() =>
     createInitialActivePatients(),
@@ -466,6 +493,34 @@ export default function App() {
       },
       () => {
         // Keep local patient flags working if listener restricted
+      },
+    );
+    return () => unsub();
+  }, []);
+
+  // Subscribe to Firestore real-time rapid GCS & Pupil Size neuro assessments
+  useEffect(() => {
+    const q = query(
+      collection(db, 'er_neuro_assessments'),
+      where('hospitalId', '==', 'donphut'),
+      limit(150),
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const next: Record<string, PatientNeuroAssessment> = {};
+        snap.forEach((d) => {
+          const data = d.data() as Omit<PatientNeuroAssessment, 'syncedToCloud'>;
+          next[d.id] = {
+            ...data,
+            patientId: d.id,
+            syncedToCloud: true,
+          };
+        });
+        setCloudNeuroMap(next);
+      },
+      () => {
+        // Keep local neuro assessments working if listener restricted
       },
     );
     return () => unsub();
@@ -893,6 +948,23 @@ export default function App() {
     );
   };
 
+  const handleUpdateReferLogNotes = (logId: string, notes: string) => {
+    const cleanNotes = notes.trim().slice(0, 400);
+    const isCloud = cloudReferLogs.some((l) => l.id === logId);
+    if (isCloud && isStaff && user) {
+      void updateDoc(doc(db, 'er_refer_logs', logId), {
+        notes: cleanNotes,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {
+        // Ignore transient write errors
+      });
+      return;
+    }
+    setLocalReferLogs((prev) =>
+      prev.map((l) => (l.id === logId ? { ...l, notes: cleanNotes } : l)),
+    );
+  };
+
   const handleDeleteReferLog = (logId: string) => {
     const isCloud = cloudReferLogs.some((l) => l.id === logId);
     if (isCloud && isAdmin) {
@@ -954,6 +1026,59 @@ export default function App() {
       ? currentTags.filter((t) => t !== tag)
       : [...currentTags, tag];
     persistPatientFlag(patientId, existing?.pinned ?? false, nextTags);
+  };
+
+  const mergedNeuroMap = useMemo(() => {
+    return {
+      ...localNeuroMap,
+      ...cloudNeuroMap,
+    };
+  }, [localNeuroMap, cloudNeuroMap]);
+
+  const handleSaveNeuroAssessment = (input: SaveNeuroAssessmentInput) => {
+    const nowIso = new Date().toISOString();
+    const entry: PatientNeuroAssessment = {
+      patientId: input.patientId,
+      hospitalId: 'donphut',
+      eye: input.eye,
+      verbal: input.verbal,
+      verbalIntubated: input.verbalIntubated,
+      motor: input.motor,
+      totalScore: input.totalScore,
+      pupilRightMm: input.pupilRightMm,
+      pupilRightReact: input.pupilRightReact,
+      pupilLeftMm: input.pupilLeftMm,
+      pupilLeftReact: input.pupilLeftReact,
+      note: input.note,
+      assessedBy: input.assessedBy || user?.displayName || 'ทีม ER ร.พ.ดอนพุด',
+      assessedAtIso: nowIso,
+      syncedToCloud: false,
+    };
+
+    if (isStaff && user && /^[a-zA-Z0-9_-]{1,128}$/.test(input.patientId)) {
+      void setDoc(doc(db, 'er_neuro_assessments', input.patientId), {
+        patientId: entry.patientId,
+        hospitalId: entry.hospitalId,
+        eye: entry.eye,
+        verbal: entry.verbal,
+        verbalIntubated: entry.verbalIntubated,
+        motor: entry.motor,
+        totalScore: entry.totalScore,
+        pupilRightMm: entry.pupilRightMm,
+        pupilRightReact: entry.pupilRightReact,
+        pupilLeftMm: entry.pupilLeftMm,
+        pupilLeftReact: entry.pupilLeftReact,
+        note: entry.note,
+        assessedBy: entry.assessedBy,
+        assessedAtIso: entry.assessedAtIso,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {
+        setLocalNeuroMap((prev) => ({ ...prev, [input.patientId]: entry }));
+      });
+      return;
+    }
+
+    setLocalNeuroMap((prev) => ({ ...prev, [input.patientId]: entry }));
   };
 
   const handleSendDoctorAlert = (params: {
@@ -1233,6 +1358,20 @@ export default function App() {
             <Settings2 className="w-4 h-4 shrink-0" />
             {!sidebarCollapsed && <span className="truncate">CSV / HOSxP / เป้าหมาย</span>}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setView('guide')}
+            title="คู่มือแนะนำและนำไปปรับใช้สำหรับโรงพยาบาลอื่น"
+            className={`w-full px-2.5 py-2 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors cursor-pointer ${
+              view === 'guide'
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-300 hover:bg-white/10'
+            }`}
+          >
+            <BookOpen className="w-4 h-4 shrink-0" />
+            {!sidebarCollapsed && <span className="truncate">คู่มือสำหรับ รพ.อื่น</span>}
+          </button>
         </div>
       </aside>
 
@@ -1380,6 +1519,15 @@ export default function App() {
             className="min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
           >
             CSV / HOSxP / เป้าหมาย
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setView('guide')}
+            className="min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-[#0F294A] whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            คู่มือ รพ.อื่น
           </button>
         </div>
 
@@ -1531,10 +1679,13 @@ export default function App() {
               canDeleteReferLog={isAdmin}
               onSaveReferLog={handleSaveReferLog}
               onUpdateReferLogStatus={handleUpdateReferLogStatus}
+              onUpdateReferLogNotes={handleUpdateReferLogNotes}
               onDeleteReferLog={handleDeleteReferLog}
               patientFlags={mergedPatientFlags}
               onTogglePatientPin={handleTogglePatientPin}
               onTogglePatientStatusTag={handleTogglePatientStatusTag}
+              neuroAssessments={mergedNeuroMap}
+              onSaveNeuroAssessment={handleSaveNeuroAssessment}
             />
           )}
 
@@ -1815,6 +1966,13 @@ export default function App() {
               hosxpStatus={hosxpStatus}
               onSimulateHosxpPush={handleSimulateHosxpPush}
               isPushingHosxp={isPushingHosxp}
+            />
+          )}
+
+          {view === 'guide' && (
+            <HospitalAdoptionGuide
+              targets={targets}
+              onOpenSettings={() => setView('settings')}
             />
           )}
         </main>

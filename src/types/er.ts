@@ -448,3 +448,24 @@ export interface PatientFlagEntry {
   updatedAtIso: string;
   syncedToCloud?: boolean;
 }
+
+export type PupilReactivity = 'RTL' | 'Sluggish' | 'Fixed' | 'Closed';
+
+export interface PatientNeuroAssessment {
+  patientId: string;
+  hospitalId: string;
+  eye: 1 | 2 | 3 | 4;
+  verbal: 1 | 2 | 3 | 4 | 5;
+  verbalIntubated: boolean;
+  motor: 1 | 2 | 3 | 4 | 5 | 6;
+  totalScore: number; // 3-15 (or 2-10 when verbalIntubated=true)
+  pupilRightMm: number; // 1-8 mm
+  pupilRightReact: PupilReactivity;
+  pupilLeftMm: number; // 1-8 mm
+  pupilLeftReact: PupilReactivity;
+  note: string;
+  assessedBy: string;
+  assessedAtIso: string;
+  syncedToCloud?: boolean;
+}
+

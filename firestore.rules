@@ -229,6 +229,34 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidNeuroAssessment(data, patientId) {
+      return data.keys().hasAll([
+          'patientId', 'hospitalId', 'eye', 'verbal', 'verbalIntubated', 'motor',
+          'totalScore', 'pupilRightMm', 'pupilRightReact', 'pupilLeftMm', 'pupilLeftReact',
+          'note', 'assessedBy', 'assessedAtIso', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'patientId', 'hospitalId', 'eye', 'verbal', 'verbalIntubated', 'motor',
+          'totalScore', 'pupilRightMm', 'pupilRightReact', 'pupilLeftMm', 'pupilLeftReact',
+          'note', 'assessedBy', 'assessedAtIso', 'updatedAt'
+        ])
+        && data.patientId is string && data.patientId == patientId && isValidId(data.patientId)
+        && data.hospitalId is string && data.hospitalId == 'donphut'
+        && data.eye is int && data.eye >= 1 && data.eye <= 4
+        && data.verbal is int && data.verbal >= 1 && data.verbal <= 5
+        && data.verbalIntubated is bool
+        && data.motor is int && data.motor >= 1 && data.motor <= 6
+        && data.totalScore is int && data.totalScore >= 2 && data.totalScore <= 15
+        && data.pupilRightMm is number && data.pupilRightMm >= 1 && data.pupilRightMm <= 8
+        && data.pupilRightReact in ['RTL', 'Sluggish', 'Fixed', 'Closed']
+        && data.pupilLeftMm is number && data.pupilLeftMm >= 1 && data.pupilLeftMm <= 8
+        && data.pupilLeftReact in ['RTL', 'Sluggish', 'Fixed', 'Closed']
+        && data.note is string && data.note.size() <= 160
+        && data.assessedBy is string && data.assessedBy.size() >= 1 && data.assessedBy.size() <= 100
+        && data.assessedAtIso is string && data.assessedAtIso.size() >= 10 && data.assessedAtIso.size() <= 40
+        && data.updatedAt is timestamp;
+    }
+
     match /test/connection {
       allow get: if true;
     }
@@ -406,6 +434,27 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'pinned', 'statusTags', 'updatedBy', 'updatedAtIso', 'updatedAt'
+        ]);
+      allow delete: if isValidId(patientId) && isAdmin();
+    }
+
+    match /er_neuro_assessments/{patientId} {
+      allow get: if isValidId(patientId) && resource.data.hospitalId == 'donphut';
+      allow list: if resource.data.hospitalId == 'donphut';
+      allow create: if isValidId(patientId)
+        && isStaff()
+        && isValidNeuroAssessment(incoming(), patientId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(patientId)
+        && isStaff()
+        && isValidNeuroAssessment(incoming(), patientId)
+        && incoming().patientId == existing().patientId
+        && incoming().hospitalId == existing().hospitalId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'eye', 'verbal', 'verbalIntubated', 'motor', 'totalScore',
+          'pupilRightMm', 'pupilRightReact', 'pupilLeftMm', 'pupilLeftReact',
+          'note', 'assessedBy', 'assessedAtIso', 'updatedAt'
         ]);
       allow delete: if isValidId(patientId) && isAdmin();
     }

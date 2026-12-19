@@ -373,6 +373,45 @@
         "updatedAtIso",
         "updatedAt"
       ]
+    },
+    "ErNeuroAssessment": {
+      "title": "ErNeuroAssessment",
+      "description": "Latest rapid Glasgow Coma Scale (GCS) and bilateral pupil size/reactivity assessment per live ER patient.",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hospitalId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 40 },
+        "eye": { "type": "number" },
+        "verbal": { "type": "number" },
+        "verbalIntubated": { "type": "boolean" },
+        "motor": { "type": "number" },
+        "totalScore": { "type": "number" },
+        "pupilRightMm": { "type": "number" },
+        "pupilRightReact": { "type": "string", "enum": ["RTL", "Sluggish", "Fixed", "Closed"] },
+        "pupilLeftMm": { "type": "number" },
+        "pupilLeftReact": { "type": "string", "enum": ["RTL", "Sluggish", "Fixed", "Closed"] },
+        "note": { "type": "string", "maxLength": 160 },
+        "assessedBy": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "assessedAtIso": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "patientId",
+        "hospitalId",
+        "eye",
+        "verbal",
+        "verbalIntubated",
+        "motor",
+        "totalScore",
+        "pupilRightMm",
+        "pupilRightReact",
+        "pupilLeftMm",
+        "pupilLeftReact",
+        "note",
+        "assessedBy",
+        "assessedAtIso",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -411,6 +450,10 @@
     "/er_patient_flags/{patientId}": {
       "schema": { "$ref": "#/entities/ErPatientFlag" },
       "description": "Real-time pin state and special care-step status tags per active ER patient."
+    },
+    "/er_neuro_assessments/{patientId}": {
+      "schema": { "$ref": "#/entities/ErNeuroAssessment" },
+      "description": "Rapid GCS and bilateral pupil size/reactivity assessments per active ER patient."
     }
   }
 }

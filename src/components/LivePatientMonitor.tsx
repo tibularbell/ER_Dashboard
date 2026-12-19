@@ -5,12 +5,15 @@ import {
   Barcode,
   BedDouble,
   BellRing,
+  Brain,
   Check,
   CheckCircle2,
   ClipboardPen,
   Clock,
   Copy,
   Download,
+  Eye,
+  HeartPulse,
   MapPin,
   Moon,
   Pin,
@@ -35,6 +38,7 @@ import {
   HandoverCategory,
   HandoverPriority,
   PatientFlagEntry,
+  PatientNeuroAssessment,
   PatientSpecialStatusTag,
   ReferLogStatus,
   ShiftHandoverNote,
@@ -44,9 +48,17 @@ import {
   PATIENT_SPECIAL_STATUS_META,
   PATIENT_SPECIAL_STATUS_ORDER,
 } from '../utils/patientFlags';
+import {
+  classifyGcsSeverity,
+  evaluatePupilAlert,
+  formatGcsBreakdown,
+  formatGcsTotalText,
+  formatPupilShort,
+} from '../utils/gcsNeuro';
 import { DailyReferLogModal, SaveReferLogInput } from './DailyReferLogModal';
 import { DailyReferLogPanel } from './DailyReferLogPanel';
 import { PatientWristbandModal } from './PatientWristbandModal';
+import { QuickNeuroModal, SaveNeuroAssessmentInput } from './QuickNeuroModal';
 import { ReferSummaryModal } from './ReferSummaryModal';
 import { ShiftHandoverModal } from './ShiftHandoverModal';
 import { ShiftHandoverPanel } from './ShiftHandoverPanel';
@@ -124,10 +136,13 @@ interface LivePatientMonitorProps {
   canDeleteReferLog?: boolean;
   onSaveReferLog?: (params: SaveReferLogInput) => Promise<void>;
   onUpdateReferLogStatus?: (logId: string, status: ReferLogStatus) => void;
+  onUpdateReferLogNotes?: (logId: string, notes: string) => void;
   onDeleteReferLog?: (logId: string) => void;
   patientFlags?: Record<string, PatientFlagEntry>;
   onTogglePatientPin?: (patientId: string) => void;
   onTogglePatientStatusTag?: (patientId: string, tag: PatientSpecialStatusTag) => void;
+  neuroAssessments?: Record<string, PatientNeuroAssessment>;
+  onSaveNeuroAssessment?: (input: SaveNeuroAssessmentInput) => void;
 }
 
 function formatDurationThai(totalMinutes: number): string {
@@ -135,6 +150,81 @@ function formatDurationThai(totalMinutes: number): string {
   const h = Math.floor(totalMinutes / 60);
   const m = totalMinutes % 60;
   return `${h} ชม. ${m} น.`;
+}
+
+function GlowingT1PulseIcon({
+  size = 'md',
+  calm = false,
+}: {
+  size?: 'sm' | 'md' | 'lg';
+  calm?: boolean;
+}) {
+  const wrapClass =
+    size === 'lg'
+      ? 'w-11 h-11 rounded-xl'
+      : size === 'sm'
+        ? 'w-7 h-7 rounded-lg'
+        : 'w-9 h-9 rounded-lg';
+  const iconClass =
+    size === 'lg' ? 'w-6 h-6' : size === 'sm' ? 'w-4 h-4' : 'w-5 h-5';
+
+  return (
+    <span
+      className={`relative inline-flex items-center justify-center shrink-0 ${wrapClass} ${
+        calm
+          ? 'bg-red-800/90 border border-red-400/70'
+          : 'bg-red-700 border border-red-200/80 shadow-[0_0_14px_rgba(239,68,68,0.85)]'
+      }`}
+      aria-hidden="true"
+    >
+      {!calm && (
+        <>
+          <span className="t1-pulse-ring absolute inset-0 rounded-[inherit] border-2 border-red-400/90 pointer-events-none" />
+          <span className="t1-pulse-ring-delayed absolute inset-0 rounded-[inherit] border-2 border-amber-300/75 pointer-events-none" />
+        </>
+      )}
+      <HeartPulse
+        className={`relative z-10 text-white ${iconClass} ${calm ? 'opacity-90' : 't1-heart-glow'}`}
+        strokeWidth={2.6}
+      />
+    </span>
+  );
+}
+
+function T1EcgWaveform({
+  calm = false,
+  className = '',
+  strokeColor = '#FCA5A5',
+}: {
+  calm?: boolean;
+  className?: string;
+  strokeColor?: string;
+}) {
+  return (
+    <svg
+      viewBox="0 0 220 24"
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      className={`pointer-events-none ${className}`}
+    >
+      <path
+        d="M0 13 H220"
+        stroke={strokeColor}
+        strokeOpacity="0.22"
+        strokeWidth="1"
+        fill="none"
+      />
+      <path
+        d="M0 13 H34 L42 10 L48 13 H60 L66 17 L73 3 L81 21 L88 13 H104 L112 9 L120 13 H152 L160 10 L166 13 H178 L184 17 L191 4 L199 20 L206 13 H220"
+        fill="none"
+        stroke={strokeColor}
+        strokeWidth={calm ? 1.8 : 2.3}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className={calm ? 't1-ecg-line t1-ecg-line-calm' : 't1-ecg-line'}
+      />
+    </svg>
+  );
 }
 
 export function LivePatientMonitor({
@@ -161,10 +251,13 @@ export function LivePatientMonitor({
   canDeleteReferLog = false,
   onSaveReferLog,
   onUpdateReferLogStatus,
+  onUpdateReferLogNotes,
   onDeleteReferLog,
   patientFlags = {},
   onTogglePatientPin,
   onTogglePatientStatusTag,
+  neuroAssessments = {},
+  onSaveNeuroAssessment,
 }: LivePatientMonitorProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [filterMode, setFilterMode] = useState<'all' | 't1' | 'alerts' | 'waiting' | 't12'>('all');
@@ -172,6 +265,7 @@ export function LivePatientMonitor({
   const [chronicFilter, setChronicFilter] = useState<'all' | 'ncds' | ChronicDiseaseTag>('all');
   const [flagFilter, setFlagFilter] = useState<'all' | 'pinned' | PatientSpecialStatusTag>('all');
   const [editingTagsPatientId, setEditingTagsPatientId] = useState<string | null>(null);
+  const [neuroModalPatient, setNeuroModalPatient] = useState<ErActivePatient | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedEval, setSelectedEval] = useState<ActivePatientAlertEvaluation | null>(null);
   const [wristbandOpen, setWristbandOpen] = useState(false);
@@ -211,6 +305,9 @@ export function LivePatientMonitor({
   );
   const [acknowledgedKeys, setAcknowledgedKeys] = useState<Set<string>>(() => new Set());
   const [t1CountdownSec, setT1CountdownSec] = useState<number>(15);
+  const [newT1ArrivalIds, setNewT1ArrivalIds] = useState<Set<string>>(() => new Set());
+  const seenT1IdsRef = useRef<Set<string>>(new Set());
+  const t1InitializedRef = useRef(false);
   const lastAlertedRef = useRef<Map<string, number>>(new Map());
   const baseTitleRef = useRef<string | null>(null);
 
@@ -501,6 +598,50 @@ export function LivePatientMonitor({
     }
   }, [audioEnabled, audioUnlocked, unackTriage1Cases, unackWaitCases]);
 
+  // Detect brand-new incoming Triage 1 cases and spotlight them with a 15s burst animation
+  useEffect(() => {
+    const currentIds = new Set(triage1Cases.map((u) => u.evalItem.patient.id));
+
+    if (!t1InitializedRef.current) {
+      seenT1IdsRef.current = currentIds;
+      t1InitializedRef.current = true;
+      return;
+    }
+
+    const arrived: string[] = [];
+    for (const id of currentIds) {
+      if (!seenT1IdsRef.current.has(id)) {
+        arrived.push(id);
+        seenT1IdsRef.current.add(id);
+      }
+    }
+
+    // Prune discharged/resolved T1 IDs so re-admissions can trigger again
+    for (const prevId of Array.from(seenT1IdsRef.current)) {
+      if (!currentIds.has(prevId)) {
+        seenT1IdsRef.current.delete(prevId);
+      }
+    }
+
+    if (arrived.length === 0) return;
+
+    setNewT1ArrivalIds((prev) => {
+      const next = new Set(prev);
+      for (const id of arrived) next.add(id);
+      return next;
+    });
+
+    const timer = setTimeout(() => {
+      setNewT1ArrivalIds((prev) => {
+        const next = new Set(prev);
+        for (const id of arrived) next.delete(id);
+        return next;
+      });
+    }, 15_000);
+
+    return () => clearTimeout(timer);
+  }, [triage1Cases]);
+
   // Continuous 1-second tick for repeating Triage 1 alarm countdown while unacknowledged
   useEffect(() => {
     if (!audioEnabled || !audioUnlocked || unackTriage1Cases.length === 0) {
@@ -743,17 +884,32 @@ export function LivePatientMonitor({
           <div
             role="alert"
             aria-live="assertive"
-            className="mt-3 p-4 rounded-xl border-2 text-white t1-banner-flash flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+            className="relative overflow-hidden mt-3 p-4 rounded-xl border-2 text-white t1-banner-flash flex flex-col lg:flex-row lg:items-center justify-between gap-3"
           >
-            <div className="flex items-start gap-3 min-w-0">
-              <div className="w-11 h-11 rounded-xl bg-white/15 border border-white/40 flex items-center justify-center shrink-0">
-                <Siren className="w-6 h-6 text-white t1-siren-icon" strokeWidth={2.5} />
-              </div>
+            {/* Telemetry Light-Sweep Sheen */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/25 to-transparent t1-shimmer-sweep"
+            />
+
+            <div className="relative z-10 flex items-start gap-3 min-w-0">
+              <GlowingT1PulseIcon size="lg" />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm sm:text-base font-black tracking-tight">
                     แจ้งเตือนวิกฤตฉุกเฉินขั้นสูงสุด · Triage 1 ({unackTriage1Cases.length} ราย)
                   </span>
+                  {unackTriage1Cases.some((u) =>
+                    newT1ArrivalIds.has(u.evalItem.patient.id),
+                  ) && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-300 text-slate-950 text-[11px] font-black whitespace-nowrap shadow-xs">
+                      เคสใหม่เข้ามา!
+                    </span>
+                  )}
+                  <T1EcgWaveform
+                    strokeColor="#FEF08A"
+                    className="hidden sm:block w-24 h-5 shrink-0"
+                  />
                   {audioEnabled && audioUnlocked && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/30 text-amber-200 text-[11px] font-bold font-mono-tabular whitespace-nowrap">
                       <Volume2 className="w-3 h-3" />
@@ -781,7 +937,7 @@ export function LivePatientMonitor({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0">
               {(!audioEnabled || !audioUnlocked) && (
                 <button
                   type="button"
@@ -976,39 +1132,62 @@ export function LivePatientMonitor({
           </div>
 
           <div
-            className={`p-3 rounded-lg border transition-colors ${
+            className={`relative overflow-hidden p-3 rounded-lg border transition-colors ${
               unackTriage1Cases.length > 0
-                ? 't1-kpi-flash border-2'
+                ? 't1-kpi-flash border-2 shadow-[0_0_20px_rgba(220,38,38,0.35)]'
                 : counts.t1 > 0
-                  ? 'bg-red-50/80 border-red-300'
+                  ? 'bg-red-50/90 border-red-400'
                   : 'bg-slate-50 border-slate-200/80'
+            } ${
+              unackTriage1Cases.some((u) =>
+                newT1ArrivalIds.has(u.evalItem.patient.id),
+              )
+                ? 't1-new-arrival-card'
+                : ''
             }`}
           >
-            <div
-              className={`text-xs font-medium flex items-center justify-between gap-1 ${
-                counts.t1 > 0 ? 'text-red-800 font-bold' : 'text-slate-500'
-              }`}
-            >
-              <span>เคสวิกฤตและฉุกเฉิน (T1–T2)</span>
-              {counts.t1 > 0 && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-black text-red-700 font-mono-tabular">
-                  {unackTriage1Cases.length > 0 && (
-                    <span className="w-2 h-2 rounded-full bg-red-600 animate-ping" />
+            {unackTriage1Cases.length > 0 && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-red-300/35 to-transparent t1-shimmer-sweep"
+              />
+            )}
+            <div className="relative z-10 flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div
+                  className={`text-xs font-medium flex items-center gap-1.5 ${
+                    counts.t1 > 0 ? 'text-red-900 font-bold' : 'text-slate-500'
+                  }`}
+                >
+                  <span className="truncate">เคสวิกฤตและฉุกเฉิน (T1–T2)</span>
+                </div>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span
+                    className={`text-2xl font-bold font-mono-tabular ${
+                      counts.t1 > 0 ? 'text-red-900' : 'text-slate-900'
+                    }`}
+                  >
+                    {counts.t12}
+                  </span>
+                  {counts.t1 > 0 && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-black text-red-700 font-mono-tabular whitespace-nowrap">
+                      T1: {counts.t1}
+                    </span>
                   )}
-                  T1: {counts.t1}
-                </span>
+                </div>
+              </div>
+
+              {counts.t1 > 0 && (
+                <GlowingT1PulseIcon
+                  size="md"
+                  calm={unackTriage1Cases.length === 0}
+                />
               )}
             </div>
-            <div className="mt-1 flex items-baseline justify-between">
+
+            <div className="relative z-10 mt-1 flex items-center justify-between gap-2">
               <span
-                className={`text-2xl font-bold font-mono-tabular ${
-                  counts.t1 > 0 ? 'text-red-900' : 'text-slate-900'
-                }`}
-              >
-                {counts.t12}
-              </span>
-              <span
-                className={`text-xs font-semibold ${
+                className={`text-xs font-semibold truncate ${
                   unackTriage1Cases.length > 0
                     ? 'text-red-800 font-extrabold'
                     : counts.t1 > 0
@@ -1019,9 +1198,16 @@ export function LivePatientMonitor({
                 {unackTriage1Cases.length > 0
                   ? 'T1 ต้องดูแลทันที!'
                   : counts.t1 > 0
-                    ? 'เฝ้าระวัง T1'
+                    ? 'เฝ้าระวัง T1 ต่อเนื่อง'
                     : 'ติดตามใกล้ชิด'}
               </span>
+              {counts.t1 > 0 && (
+                <T1EcgWaveform
+                  calm={unackTriage1Cases.length === 0}
+                  strokeColor={unackTriage1Cases.length > 0 ? '#DC2626' : '#B91C1C'}
+                  className="w-20 h-4 shrink-0"
+                />
+              )}
             </div>
           </div>
         </div>
@@ -1315,6 +1501,8 @@ export function LivePatientMonitor({
       {onSaveReferLog && onUpdateReferLogStatus && onDeleteReferLog && (
         <DailyReferLogPanel
           logs={referLogs}
+          hospitalName={targets.hospitalName}
+          lowLightMode={lowLightMode}
           canUpdateStatus={canUpdateReferLog}
           canDelete={canDeleteReferLog}
           onOpenAddModal={() => {
@@ -1322,6 +1510,7 @@ export function LivePatientMonitor({
             setReferLogModalOpen(true);
           }}
           onUpdateStatus={onUpdateReferLogStatus}
+          onUpdateNotes={onUpdateReferLogNotes}
           onDeleteLog={onDeleteReferLog}
         />
       )}
@@ -1399,6 +1588,7 @@ export function LivePatientMonitor({
               const p = item.patient;
               const isT1 = p.triageLevel === 1;
               const isT1Unack = isT1 && !acknowledgedKeys.has(`${p.id}:T1`);
+              const isT1NewArrival = isT1 && newT1ArrivalIds.has(p.id);
               const isCrit = item.alertLevel === 'critical';
               const isWarn = item.alertLevel === 'warning';
 
@@ -1434,9 +1624,19 @@ export function LivePatientMonitor({
                       setSelectedEval(item);
                     }
                   }}
-                  className={`w-full text-left px-4 py-3.5 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-3 cursor-pointer ${rowBg}`}
+                  className={`relative overflow-hidden w-full text-left px-4 py-3.5 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-3 cursor-pointer ${rowBg} ${
+                    isT1NewArrival ? 't1-new-arrival-card' : ''
+                  }`}
                 >
-                  <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+                  {isT1Unack && (
+                    <div
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent ${
+                        lowLightMode ? 'via-red-300/20' : 'via-white/45'
+                      } to-transparent t1-shimmer-sweep`}
+                    />
+                  )}
+                  <div className="relative z-10 flex items-start sm:items-center gap-3.5 min-w-0">
                     <TriageBadge
                       level={p.triageLevel}
                       variant="stack"
@@ -1444,15 +1644,18 @@ export function LivePatientMonitor({
                     />
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         {isT1Unack && (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-red-700 text-white text-[11px] font-black whitespace-nowrap shadow-xs">
-                            <span className="relative flex h-2 w-2">
-                              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-90" />
-                              <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-300" />
-                            </span>
-                            วิกฤต T1 · ต้องดูแลทันที
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-red-700 text-white text-[11px] font-black whitespace-nowrap shadow-[0_0_12px_rgba(220,38,38,0.65)]">
+                            <HeartPulse className="w-3.5 h-3.5 text-amber-200 t1-heart-glow" strokeWidth={2.7} />
+                            <span>{isT1NewArrival ? 'เคส T1 เข้าใหม่!' : 'วิกฤต T1 · ต้องดูแลทันที'}</span>
                           </span>
+                        )}
+                        {isT1Unack && (
+                          <T1EcgWaveform
+                            strokeColor={lowLightMode ? '#FCA5A5' : '#DC2626'}
+                            className="w-16 h-4 shrink-0 hidden sm:block"
+                          />
                         )}
                         {isT1 && !isT1Unack && (
                           <span
@@ -1587,6 +1790,146 @@ export function LivePatientMonitor({
                         );
                       })()}
 
+                      {/* Rapid GCS & Pupil Size Strip for Critical (T1-T2) or Assessed Patients */}
+                      {(() => {
+                        const neuro = neuroAssessments[p.id];
+                        const isCriticalTier = p.triageLevel <= 2;
+                        if (!neuro && !isCriticalTier) return null;
+
+                        if (!neuro && onSaveNeuroAssessment) {
+                          return (
+                            <div className="mt-2">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setNeuroModalPatient(p);
+                                }}
+                                className={`min-h-[30px] px-2.5 py-1 rounded-md border border-dashed text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                                  lowLightMode
+                                    ? 'border-amber-400/80 bg-slate-900/90 text-amber-200 hover:bg-slate-800'
+                                    : 'border-red-500/80 bg-white/90 text-red-900 hover:bg-red-50'
+                                }`}
+                              >
+                                <Brain className="w-3.5 h-3.5 shrink-0" />
+                                <span>+ ประเมิน GCS &amp; Pupil (ด่วน)</span>
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        if (!neuro) return null;
+                        const sev = classifyGcsSeverity(neuro.totalScore, neuro.verbalIntubated);
+                        const pAlert = evaluatePupilAlert(neuro);
+                        const assessedTime = new Date(neuro.assessedAtIso).toLocaleTimeString(
+                          'th-TH',
+                          { hour: '2-digit', minute: '2-digit' },
+                        );
+
+                        return (
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (onSaveNeuroAssessment) setNeuroModalPatient(p);
+                              }}
+                              title={
+                                onSaveNeuroAssessment
+                                  ? `แตะเพื่ออัปเดตคะแนน GCS & Pupil (ประเมินล่าสุด ${assessedTime} น. โดย ${neuro.assessedBy})`
+                                  : `ประเมินล่าสุด ${assessedTime} น.`
+                              }
+                              className={`min-h-[28px] px-2 py-0.5 rounded border text-[11px] font-bold inline-flex items-center gap-1 font-mono-tabular whitespace-nowrap cursor-pointer ${
+                                lowLightMode ? sev.chipDark : sev.chipLight
+                              }`}
+                            >
+                              <Brain className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                GCS {formatGcsTotalText(neuro)} ({formatGcsBreakdown(neuro)})
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (onSaveNeuroAssessment) setNeuroModalPatient(p);
+                              }}
+                              className={`min-h-[28px] px-2 py-0.5 rounded border text-[11px] font-bold inline-flex items-center gap-1 font-mono-tabular whitespace-nowrap cursor-pointer ${
+                                pAlert.isAlert
+                                  ? 'bg-red-700 text-white border-red-900'
+                                  : pAlert.hasSluggish
+                                    ? lowLightMode
+                                      ? 'bg-amber-900/75 text-amber-100 border-amber-400'
+                                      : 'bg-amber-50 text-amber-950 border-amber-300'
+                                    : lowLightMode
+                                      ? 'bg-slate-800 text-slate-100 border-slate-600'
+                                      : 'bg-white text-slate-800 border-slate-300'
+                              }`}
+                            >
+                              <Eye className="w-3.5 h-3.5 shrink-0" />
+                              <span>{formatPupilShort(neuro)}</span>
+                            </button>
+
+                            <span
+                              className={`text-[10px] font-mono-tabular ${
+                                lowLightMode ? 'text-slate-300' : 'text-slate-500'
+                              }`}
+                            >
+                              {assessedTime} น.
+                              {neuro.note ? ` · ${neuro.note}` : ''}
+                            </span>
+                          </div>
+                        );
+                      })()}
+
+                      {/* Active Refer Out Log Indicator on Patient Card */}
+                      {(() => {
+                        const matchedRefer = referLogs.find(
+                          (l) =>
+                            l.patientQueueCode &&
+                            l.patientQueueCode.trim().toLowerCase() ===
+                              p.queueCode.trim().toLowerCase(),
+                        );
+                        if (!matchedRefer) return null;
+                        const statusColor =
+                          matchedRefer.status === 'ปลายทางรับผู้ป่วยแล้ว'
+                            ? lowLightMode
+                              ? 'bg-emerald-950/80 text-emerald-200 border-emerald-500/70'
+                              : 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                            : matchedRefer.status === 'ส่งตัวออกเดินทางแล้ว'
+                              ? lowLightMode
+                                ? 'bg-blue-950/80 text-blue-200 border-blue-500/70'
+                                : 'bg-blue-50 text-blue-900 border-blue-300'
+                              : matchedRefer.status === 'ยกเลิก/รักษาต่อที่ ER'
+                                ? lowLightMode
+                                  ? 'bg-slate-800 text-slate-300 border-slate-600'
+                                  : 'bg-slate-100 text-slate-700 border-slate-300'
+                                : lowLightMode
+                                  ? 'bg-amber-950/80 text-amber-200 border-amber-500/80'
+                                  : 'bg-amber-50 text-amber-950 border-amber-300';
+                        return (
+                          <div className="mt-1.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                document
+                                  .getElementById('daily-refer-log-panel')
+                                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                              }}
+                              title="แตะเพื่อดูและอัปเดตสถานะในประวัติส่งต่อรายวัน"
+                              className={`min-h-[26px] px-2 py-0.5 rounded border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-opacity hover:opacity-90 ${statusColor}`}
+                            >
+                              <Ambulance className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                ส่งต่อ: {matchedRefer.destinationHospital} · {matchedRefer.status}
+                              </span>
+                            </button>
+                          </div>
+                        );
+                      })()}
+
                       {editingTagsPatientId === p.id && onTogglePatientStatusTag && (
                         <div
                           className={`mt-2 p-2 rounded-lg border flex flex-wrap items-center gap-1.5 ${
@@ -1637,7 +1980,7 @@ export function LivePatientMonitor({
                   </div>
 
                   {/* Automatic Timers & Alert Evaluation */}
-                  <div className="flex flex-wrap sm:flex-nowrap items-center justify-between lg:justify-end gap-2.5 shrink-0 pt-1 lg:pt-0">
+                  <div className="relative z-10 flex flex-wrap sm:flex-nowrap items-center justify-between lg:justify-end gap-2.5 shrink-0 pt-1 lg:pt-0">
                     <div className="flex items-center gap-4 text-xs">
                       <div>
                         <div className={lowLightMode ? 'text-slate-400' : 'text-slate-400'}>
@@ -1745,6 +2088,33 @@ export function LivePatientMonitor({
                         </button>
                       )}
 
+                      {onSaveNeuroAssessment && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setNeuroModalPatient(p);
+                          }}
+                          title={`บันทึก/ประเมิน GCS & Pupil Size (${p.queueCode})`}
+                          className={`min-h-[38px] px-2 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                            neuroAssessments[p.id]
+                              ? lowLightMode
+                                ? 'border-purple-400 bg-purple-900/70 text-purple-100'
+                                : 'border-indigo-700/60 bg-indigo-50 text-indigo-950'
+                              : p.triageLevel <= 2
+                                ? lowLightMode
+                                  ? 'border-red-400 bg-red-900/70 text-white'
+                                  : 'border-red-600/70 bg-red-50 text-red-900'
+                                : lowLightMode
+                                  ? 'border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-200'
+                                  : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          <Brain className="w-3.5 h-3.5 shrink-0" />
+                          <span className="hidden xl:inline">GCS</span>
+                        </button>
+                      )}
+
                       {onTogglePatientStatusTag && (
                         <button
                           type="button"
@@ -1765,6 +2135,26 @@ export function LivePatientMonitor({
                         >
                           <Tag className="w-3.5 h-3.5 shrink-0" />
                           <span className="hidden xl:inline">สถานะพิเศษ</span>
+                        </button>
+                      )}
+
+                      {onSaveReferLog && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setReferLogPatient(p);
+                            setReferLogModalOpen(true);
+                          }}
+                          title={`บันทึกส่งต่อ ${p.queueCode} ไปยังโรงพยาบาลแม่ข่าย`}
+                          className={`min-h-[38px] px-2 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                            lowLightMode
+                              ? 'border-amber-500/80 bg-amber-950/70 hover:bg-amber-900 text-amber-200'
+                              : 'border-amber-500/70 bg-amber-50 hover:bg-amber-100 text-amber-950'
+                          }`}
+                        >
+                          <Ambulance className="w-3.5 h-3.5 shrink-0" />
+                          <span className="hidden xl:inline">ส่งต่อ</span>
                         </button>
                       )}
 
@@ -1996,6 +2386,64 @@ export function LivePatientMonitor({
                   );
                 })()}
 
+                {/* GCS & Pupil Neuro Assessment Summary in Detail Modal */}
+                {(() => {
+                  const neuro = neuroAssessments[selectedEval.patient.id];
+                  const sev = neuro
+                    ? classifyGcsSeverity(neuro.totalScore, neuro.verbalIntubated)
+                    : null;
+                  const pAlert = neuro ? evaluatePupilAlert(neuro) : null;
+                  return (
+                    <div className="pt-2 border-t border-slate-100 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500 text-xs font-medium flex items-center gap-1">
+                          <Brain className="w-3.5 h-3.5 text-[#0F294A]" />
+                          การประเมินทางระบบประสาท (GCS &amp; Pupil Size)
+                        </span>
+                        {onSaveNeuroAssessment && (
+                          <button
+                            type="button"
+                            onClick={() => setNeuroModalPatient(selectedEval.patient)}
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#0F294A] hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Brain className="w-3.5 h-3.5" />
+                            {neuro ? 'อัปเดต GCS / Pupil' : 'ประเมิน GCS / Pupil'}
+                          </button>
+                        )}
+                      </div>
+
+                      {neuro && sev && pAlert ? (
+                        <div className={`p-3 rounded-lg border text-xs space-y-1.5 ${sev.panelLight}`}>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-black font-mono-tabular text-sm">
+                              GCS {formatGcsTotalText(neuro)} ({formatGcsBreakdown(neuro)}) · {sev.label}
+                            </span>
+                            <span className="font-mono-tabular font-bold">
+                              {formatPupilShort(neuro)}
+                            </span>
+                          </div>
+                          <div className="text-[11px]">{pAlert.message}</div>
+                          {neuro.note && (
+                            <div className="text-[11px] font-medium">หมายเหตุ: {neuro.note}</div>
+                          )}
+                          <div className="text-[10px] opacity-75 font-mono-tabular">
+                            ประเมินล่าสุด{' '}
+                            {new Date(neuro.assessedAtIso).toLocaleTimeString('th-TH', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}{' '}
+                            น. โดย {neuro.assessedBy}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="text-xs text-slate-500">
+                          ยังไม่มีบันทึกผลประเมิน GCS และขนาดรูม่านตา
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 {(onTogglePatientPin || onTogglePatientStatusTag) && (
                   <div className="pt-2 border-t border-slate-100 space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -2179,6 +2627,17 @@ export function LivePatientMonitor({
           targets={targets}
           currentShiftDoctor={currentShiftDoctor}
           onClose={() => setReferModalEval(null)}
+        />
+      )}
+
+      {neuroModalPatient && onSaveNeuroAssessment && (
+        <QuickNeuroModal
+          patient={neuroModalPatient}
+          initial={neuroAssessments[neuroModalPatient.id] ?? null}
+          defaultAuthorName={defaultHandoverAuthor}
+          canPersistCloud={canSyncFirestore}
+          onSave={onSaveNeuroAssessment}
+          onClose={() => setNeuroModalPatient(null)}
         />
       )}
 

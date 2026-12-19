@@ -281,6 +281,11 @@ export interface ShiftWorkloadPeakSummary {
   peakHourAvgPatients: number;
   peakHourPerNurse: number;
   peakHourWeightedPerNurse: number;
+  peakWeightedHour: number;
+  peakWeightedHourLabel: string;
+  peakWeightedHourPerNurse: number;
+  avgWeightedPerNursePerHour: number;
+  avgPatientsPerNursePerHour: number;
 }
 
 export interface ShiftWorkloadDistributionResult {
@@ -288,6 +293,10 @@ export interface ShiftWorkloadDistributionResult {
   shiftSummaries: ShiftWorkloadPeakSummary[];
   heaviestHour: HourlyShiftWorkloadPoint;
   heaviestWeightedHour: HourlyShiftWorkloadPoint;
+  heaviestPerNurseHour: HourlyShiftWorkloadPoint;
+  avgHourlyPatients: number;
+  avgHourlyPerNurse: number;
+  avgHourlyWeightedPerNurse: number;
 }
 
 export function computeShiftWorkloadDistribution(
@@ -367,6 +376,17 @@ export function computeShiftWorkloadDistribution(
       (best, cur) => (cur.avgPatientsPerDay > best.avgPatientsPerDay ? cur : best),
       pts[0],
     );
+    const peakWeightedPt = pts.reduce(
+      (best, cur) =>
+        cur.weightedPerNursePerHour > best.weightedPerNursePerHour ? cur : best,
+      pts[0],
+    );
+    const avgWeightedPerNursePerHour = Number(
+      (pts.reduce((s, p) => s + p.weightedPerNursePerHour, 0) / Math.max(1, pts.length)).toFixed(2),
+    );
+    const avgPatientsPerNursePerHour = Number(
+      (pts.reduce((s, p) => s + p.patientsPerNursePerHour, 0) / Math.max(1, pts.length)).toFixed(2),
+    );
     const rn = rnByShift[shiftKey];
     const totalPatients = shiftCounts[shiftKey];
     const weightedTotal = Math.round(shiftWeighted[shiftKey]);
@@ -391,6 +411,13 @@ export function computeShiftWorkloadDistribution(
       peakHourAvgPatients: peakPt?.avgPatientsPerDay ?? 0,
       peakHourPerNurse: peakPt?.patientsPerNursePerHour ?? 0,
       peakHourWeightedPerNurse: peakPt?.weightedPerNursePerHour ?? 0,
+      peakWeightedHour: peakWeightedPt?.hour ?? 9,
+      peakWeightedHourLabel: peakWeightedPt
+        ? `${pad2(peakWeightedPt.hour)}:00–${pad2((peakWeightedPt.hour + 1) % 24)}:00`
+        : '-',
+      peakWeightedHourPerNurse: peakWeightedPt?.weightedPerNursePerHour ?? 0,
+      avgWeightedPerNursePerHour,
+      avgPatientsPerNursePerHour,
     };
   });
 
@@ -403,11 +430,30 @@ export function computeShiftWorkloadDistribution(
       cur.weightedPerNursePerHour > best.weightedPerNursePerHour ? cur : best,
     hourlyPoints[0],
   );
+  const heaviestPerNurseHour = hourlyPoints.reduce(
+    (best, cur) =>
+      cur.patientsPerNursePerHour > best.patientsPerNursePerHour ? cur : best,
+    hourlyPoints[0],
+  );
+
+  const avgHourlyPatients = Number(
+    (hourlyPoints.reduce((s, p) => s + p.avgPatientsPerDay, 0) / 24).toFixed(2),
+  );
+  const avgHourlyPerNurse = Number(
+    (hourlyPoints.reduce((s, p) => s + p.patientsPerNursePerHour, 0) / 24).toFixed(2),
+  );
+  const avgHourlyWeightedPerNurse = Number(
+    (hourlyPoints.reduce((s, p) => s + p.weightedPerNursePerHour, 0) / 24).toFixed(2),
+  );
 
   return {
     hourlyPoints,
     shiftSummaries,
     heaviestHour,
     heaviestWeightedHour,
+    heaviestPerNurseHour,
+    avgHourlyPatients,
+    avgHourlyPerNurse,
+    avgHourlyWeightedPerNurse,
   };
 }
